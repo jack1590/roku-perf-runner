@@ -1,0 +1,36 @@
+/** ECP answers are untrusted: read at most this much, and only values made of safe characters. */
+const MAX_XML = 64 * 1024;
+const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
+const STATE = /^[a-z]{1,16}$/;
+
+/**
+ * The value of `name` in the first complete `<tag ...>` that has it, if it is `safe`. One pass:
+ * each tag is read once, and a tag that never closes ends the search.
+ */
+function attr(xml: string, tag: string, name: string, safe: RegExp): string | undefined {
+  if (typeof xml !== 'string') return undefined;
+  const s = xml.slice(0, MAX_XML);
+  const open = `<${tag}`;
+  const value = new RegExp(`\\s${name}="([^"]*)"`);
+  for (let i = s.indexOf(open); i !== -1; ) {
+    const end = s.indexOf('>', i);
+    if (end === -1) return undefined;
+    // `<app-x` or `<application` are other tags.
+    if (/\s/.test(s[i + open.length] ?? '')) {
+      const v = value.exec(s.slice(i, end))?.[1];
+      if (v !== undefined) return safe.test(v) ? v : undefined;
+    }
+    i = s.indexOf(open, end);
+  }
+  return undefined;
+}
+
+/** The id of the app in `query/active-app` (`dev` for a sideloaded channel); undefined on the Home screen. */
+export function activeAppId(xml: string): string | undefined {
+  return attr(xml, 'app', 'id', APP_ID);
+}
+
+/** The `state` of `query/media-player`: `play`, `pause`, `buffer`, `close`, … */
+export function mediaState(xml: string): string | undefined {
+  return attr(xml, 'player', 'state', STATE);
+}

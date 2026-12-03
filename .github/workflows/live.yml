@@ -1,0 +1,44 @@
+# Starts one billed RCE Run (at most 15 min, about $0.05) and always stops it. Manual only: run it
+# from the Actions tab, or add the `run-live` label to a PR (each labeling runs it once).
+# Consumers such as a channel's release-candidate job call the library themselves.
+name: Live smoke (RCE)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    # Fork PRs get no secrets; the label check keeps other labels from starting a Run.
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One Run per Cloud Device at a time. On the job, so skipped label events never join the queue.
+    concurrency:
+      group: live-${{ vars.RCE_DEVICE }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run live
+        env:
+          RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
+          RCE_DEV_PASSWORD: ${{ secrets.RCE_DEV_PASSWORD }}
+          RCE_DEVICE: ${{ vars.RCE_DEVICE }}
+          RCE_SNAPSHOT: ${{ vars.RCE_SNAPSHOT }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-smoke
+          path: out/
+          if-no-files-found: ignore

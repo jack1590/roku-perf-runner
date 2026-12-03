@@ -1,0 +1,43 @@
+# Roadmap
+
+The product we're building, and the order we build it in. The PO owns this file and revises it through `po/roadmap-*` PRs.
+
+## The product
+
+Roku channel teams, and the CI jobs working for them, need to know if a new build is faster or slower than the last one before it ships. Today that means a person with a Roku, BSProfiler and Resource Monitor clicking through the same screens twice and eyeballing the numbers. roku-perf-runner does it unattended on Roku Cloud Emulator (RCE):
+- start a Cloud Device from a known Snapshot;
+- install build A, run scripted flows (ECP keys plus waits on ECP state), capture profiler and Resource Monitor data, then do the same for build B;
+- compare the medians and say, per metric, better, same or worse.
+
+It builds on [roku-rce](https://github.com/jack1590/roku-rce) (Cloud Device runs, ECP, sideload) and [roku-perf](https://github.com/jack1590/roku-perf) (profiler and Resource Monitor capture). It beats the manual way when a comparison runs from one CI step, always stops the Cloud Device it started, and gives the same verdict on the same builds.
+
+The first user is a Roku channel team: a perf job after each release candidate compares it with the previous one.
+
+## How quality is measured
+
+- **Runs finish and clean up:** the live smoke run completes its flows and captures, and the Cloud Device is `shutdown` afterwards, also when a step fails.
+- **Captures are complete:** a profiler capture ends with `endedBy: 'device'`; a Resource Monitor session has `flushed: true`.
+- **Verdicts are stable:** comparing a build with itself (A/A) reports every metric as `same`. The noise band per metric comes from CI runs, never from a local run.
+- **Cost stays bounded:** every Run has a `maxRuntime` cap, and the live smoke uses one Run.
+
+## Milestones
+
+### M0 — Bootstrap
+- **Goal:** the library, its tests and CI exist; flows run on a real Cloud Device.
+- **Done when:** CI is green on `main`, and the manual live smoke run starts a Cloud Device from a Snapshot, installs a fixture channel, runs a flow, captures a complete profile, and stops the device.
+- **Steps:** 0a flow runner and median compare with unit tests; 0b live smoke workflow (manual).
+
+### M1 — Compare two builds
+- **Goal:** one call compares build A and build B and writes a report.
+- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it.
+- **Steps:** 1a metrics from `.bsprof` (bsprof-cli) and Resource Monitor sessions; 1b Resource Monitor capture on Linux CI (roku-perf 0.3.0); 1c `compareBuilds()` with N repeats, JSON + Markdown report, thresholds and exit code; 1d CLI for CI steps.
+
+### M2 — First consumer
+- **Goal:** a channel team's release workflow runs a comparison after each release candidate and posts the summary.
+
+## Later
+
+- **Device pool:** run builds or repeats on several Cloud Devices in parallel.
+- **Noise gate:** per-metric noise bands learned from A/A runs.
+
+## Parked
