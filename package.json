@@ -32,14 +32,19 @@
     "type": "git",
     "url": "git+https://github.com/jack1590/roku-perf-runner.git"
   },
-  "keywords": ["roku", "performance", "rce", "cloud-emulator", "brightscript", "ci"],
+  "keywords": [
+    "roku",
+    "performance",
+    "rce",
+    "cloud-emulator",
+    "brightscript",
+    "ci"
+  ],
   "license": "MIT",
-  "dependencies": {
-    "roku-perf": "^0.2.0",
-    "roku-rce": "^1.0.0"
-  },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "roku-perf": "^0.2.0",
+    "roku-rce": "^1.0.0",
     "typescript": "^7.0.2"
   }
 }

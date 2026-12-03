@@ -36,7 +36,10 @@ export interface FlowResult {
 export interface FlowOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  /** Longest wait for one key press or launch to answer. Default 30000. */
+  /**
+   * Longest wait for one key press or launch to answer. Default 30000. A call that times out is not
+   * cancelled (`Device` has no way to), so it may still reach the device; the flow stops at that step.
+   */
   callTimeoutMs?: number;
 }
 
