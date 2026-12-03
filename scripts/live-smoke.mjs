@@ -47,21 +47,19 @@ const billingWarning = `::error::A Run may still be billing on Cloud Device ${de
  * still be billing. A Run someone else started on the device is never touched.
  */
 async function stopOwnRuns(timeoutMs, attempts) {
+  // Once a stop went out, success needs `shutdown` seen: a later stopStartedRuns may report nothing.
+  let stoppedAny = false;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const r = await rce.stopStartedRuns({ timeoutMs });
       console.log('stop', JSON.stringify(r));
-      if (r.stopped.length) {
-        try {
-          await rce.waitUntilShutdown(device.id);
-        } catch (e) {
-          // Stopped but never seen as `shutdown`: it may still be billing, so retry and fail the job.
-          console.error('shutdown wait', e.message);
-          continue;
-        }
+      stoppedAny ||= r.stopped.length > 0;
+      if (!r.failed.length) {
+        if (stoppedAny) await rce.waitUntilShutdown(device.id);
+        return true;
       }
-      if (!r.failed.length) return true;
     } catch (e) {
+      // A failed stop or shutdown wait: the Run may still be billing, so retry, then fail the job.
       console.error('stop', e);
     }
     // A short network blip should not use up every attempt.
