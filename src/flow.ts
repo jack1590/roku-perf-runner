@@ -47,6 +47,8 @@ const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 // A probe started just before the deadline still gets this long to answer, so `until` may overrun by up to 1 s.
 const MIN_PROBE_MS = 1_000;
 const MAX_TIMES = 50;
+// With MAX_MS per delay this bounds a flow's length; the Run's maxRuntime bounds its cost.
+const MAX_STEPS = 200;
 // Node turns a delay above 2^31-1 ms into 1 ms, and a tiny poll gap floods a billed device.
 const MAX_MS = 600_000;
 const MIN_EVERY_MS = 100;
@@ -105,7 +107,7 @@ function checkStep(s: unknown, i: number): void {
 export function validateFlow(x: unknown): Flow {
   if (!isObject(x)) throw new RunnerError('bad_flow', 'flow is not an object');
   if (!(typeof x.name === 'string' && x.name.length > 0 && x.name.length <= 64)) throw new RunnerError('bad_flow', 'flow needs a name');
-  if (!Array.isArray(x.steps)) throw new RunnerError('bad_flow', 'steps must be an array');
+  if (!Array.isArray(x.steps) || x.steps.length > MAX_STEPS) throw new RunnerError('bad_flow', `steps must be an array of at most ${MAX_STEPS}`);
   x.steps.forEach(checkStep);
   return x as unknown as Flow;
 }

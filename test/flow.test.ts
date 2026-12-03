@@ -152,3 +152,9 @@ test('the last probe before the deadline still gets time to answer', async () =>
   const r = await runFlow(device, { name: 'x', steps: [{ until: { activeApp: 'dev' }, timeoutMs: 1000, everyMs: 990 }] }, { now: () => t, sleep: async (ms) => { t += ms; } });
   assert.equal(r.ok, true, r.steps[0].error);
 });
+
+test('validateFlow caps the number of steps', () => {
+  const steps = (n: number) => Array.from({ length: n }, () => ({ wait: 0 }));
+  assert.doesNotThrow(() => validateFlow({ name: 'x', steps: steps(200) }));
+  assert.throws(() => validateFlow({ name: 'x', steps: steps(201) }), { code: 'bad_flow' });
+});

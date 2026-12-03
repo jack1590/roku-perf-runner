@@ -16,7 +16,7 @@ Node 22 or later.
 
 ## Flows
 
-A flow is a name and a list of steps. Each step has exactly one action. Times are in ms, at most 600 000 (10 min); `everyMs` is at least 100.
+A flow is a name and a list of up to 200 steps. Each step has exactly one action. Times are in ms, at most 600 000 (10 min); `everyMs` is at least 100.
 
 | Step | What it does |
 | --- | --- |
