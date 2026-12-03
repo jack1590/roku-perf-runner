@@ -40,6 +40,8 @@ const result = await runFlow(rce.instance(device), flow);
 
 `runFlow` takes any object with `keypress(key)` and `ecp(path, method)`, so a LAN device works with a small wrapper. Keys and channel ids are checked before anything is sent: a flow file can't reach other ECP paths.
 
+The `until` probes use two exported readers you can call on any ECP answer: `activeAppId(xml)` (the app id from `query/active-app`, `undefined` on the Home screen) and `mediaState(xml)` (the `state` from `query/media-player`: `play`, `pause`, `buffer`, `close`, …). Both return `undefined` for garbage.
+
 ## Compare
 
 ```js

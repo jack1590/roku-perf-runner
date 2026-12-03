@@ -8,5 +8,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - `runFlow`: runs a flow (channel launch, ECP keys, fixed waits, waits until the active app or the media player state matches) on any `Device`, such as a roku-rce `RceInstance`, and times each step. `callTimeoutMs` bounds each key press and launch.
 - `validateFlow`: checks a flow read from JSON before anything is sent. Keys, channel ids and delays are limited, so a flow file can't reach other ECP paths or poll without a gap.
 - `RunnerError` with codes `bad_flow` and `bad_input`; device and RCE errors pass through unchanged.
+- `activeAppId` and `mediaState`: read the ECP `query/active-app` and `query/media-player` answers; garbage gives `undefined`.
 - `median` and `compare`: per-metric medians of two builds and a `better` / `same` / `worse` verdict against a threshold.
 - Manual live smoke workflow: one RCE Run from a Snapshot, a fixture channel, a flow, a profiler capture, and the device always stopped.
