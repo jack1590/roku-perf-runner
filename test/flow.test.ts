@@ -138,7 +138,7 @@ test('a key press or launch that never answers fails its step at callTimeoutMs',
 test('runFlow refuses a bad callTimeoutMs', async () => {
   const f = fake();
   for (const callTimeoutMs of [0, -1, NaN, 600_001]) {
-    await assert.rejects(runFlow(f.device, { name: 'x', steps: [] }, { ...f.opts, callTimeoutMs }), { code: 'bad_input' });
+    await assert.rejects(runFlow(f.device, { name: 'x', steps: [{ wait: 0 }] }, { ...f.opts, callTimeoutMs }), { code: 'bad_input' });
   }
 });
 
@@ -157,4 +157,8 @@ test('validateFlow caps the number of steps', () => {
   const steps = (n: number) => Array.from({ length: n }, () => ({ wait: 0 }));
   assert.doesNotThrow(() => validateFlow({ name: 'x', steps: steps(200) }));
   assert.throws(() => validateFlow({ name: 'x', steps: steps(201) }), { code: 'bad_flow' });
+});
+
+test('validateFlow refuses a flow with no steps', () => {
+  assert.throws(() => validateFlow({ name: 'x', steps: [] }), { code: 'bad_flow' });
 });

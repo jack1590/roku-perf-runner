@@ -51,7 +51,15 @@ async function stopOwnRuns(timeoutMs, attempts) {
     try {
       const r = await rce.stopStartedRuns({ timeoutMs });
       console.log('stop', JSON.stringify(r));
-      if (r.stopped.length) await rce.waitUntilShutdown(device.id).catch((e) => console.error('shutdown wait', e.message));
+      if (r.stopped.length) {
+        try {
+          await rce.waitUntilShutdown(device.id);
+        } catch (e) {
+          // Stopped but never seen as `shutdown`: it may still be billing, so retry and fail the job.
+          console.error('shutdown wait', e.message);
+          continue;
+        }
+      }
       if (!r.failed.length) return true;
     } catch (e) {
       console.error('stop', e);
