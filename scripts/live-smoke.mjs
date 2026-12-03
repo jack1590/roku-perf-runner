@@ -90,17 +90,19 @@ try {
   const instance = rce.instance(ready);
   console.log('install', (await instance.install(zip, 'fixture.zip')).outcome);
 
-  const flow = {
-    name: 'smoke',
-    steps: [{ launch: 'dev' }, { until: { activeApp: 'dev' }, timeoutMs: 30_000 }, { press: 'Down', times: 3, gapMs: 500 }],
-  };
-  const r = await runFlow(instance, flow);
-  console.log('flow', JSON.stringify(r));
-  if (!r.ok) failed = true;
+  // Start the channel first: the profiler stream exists only while it runs.
+  const start = await runFlow(instance, { name: 'start', steps: [{ launch: 'dev' }, { until: { activeApp: 'dev' }, timeoutMs: 30_000 }] });
+  console.log('flow', JSON.stringify(start));
+  if (!start.ok) throw new Error('the fixture channel did not start');
 
-  // The capture ends by pressing Home, so it runs after the flow.
+  // Profile the key presses: the capture runs while the flow does, then presses Home to end it.
   const target = { instanceUrl: ready.running_device?.instance_api_url, token };
-  const b = await captureBsprof({ target, out: path.join(out, 'smoke.bsprof'), seconds: 15 });
+  const capture = captureBsprof({ target, out: path.join(out, 'smoke.bsprof'), seconds: 15 });
+  capture.catch(() => {}); // an early failure must not crash the script before `finally` stops the Run
+  const browse = await runFlow(instance, { name: 'browse', steps: [{ wait: 2000 }, { press: 'Down', times: 3, gapMs: 500 }] });
+  console.log('flow', JSON.stringify(browse));
+  if (!browse.ok) failed = true;
+  const b = await capture;
   console.log('bsprof', b);
   if (b.endedBy !== 'device' || b.bytes === 0) failed = true;
 } catch (e) {

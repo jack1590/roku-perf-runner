@@ -23,6 +23,7 @@ test('readers return undefined for garbage, truncated and huge input', () => {
     assert.equal(mediaState(xml), undefined);
   }
   // Worst case for each reader: matching tags without the attribute, filling the 64 KiB window and more.
+  // A loose wall-clock bound: about 1 ms here; a scan that went back over the input would take seconds.
   for (const [read, tag] of [[activeAppId, '<app a="b">'], [mediaState, '<player a="b">']] as const) {
     const started = Date.now();
     assert.equal(read(tag.repeat(200_000)), undefined);
@@ -45,14 +46,9 @@ test('readers match the tag name exactly', () => {
   assert.equal(mediaState('<player-x state="play"/><player state="pause"/>'), 'pause');
 });
 
-test('reader work grows linearly: 4x the unclosed tags takes far less than 16x the time', () => {
-  const time = (n: number) => {
-    const xml = '<app a="b">'.repeat(n); // every tag is read: the reader's slowest input
-    const t = process.hrtime.bigint();
-    for (let k = 0; k < 5; k++) activeAppId(xml);
-    return Number(process.hrtime.bigint() - t);
-  };
-  time(1000); // warm up
-  const ratio = time(5900) / time(1475);
-  assert.ok(ratio < 8, `ratio ${ratio.toFixed(1)}`);
+test('readers return undefined for input that is not a string', () => {
+  for (const x of [undefined, null, 5, {}, ['<app id="dev">']]) {
+    assert.equal(activeAppId(x as unknown as string), undefined);
+    assert.equal(mediaState(x as unknown as string), undefined);
+  }
 });

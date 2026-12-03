@@ -21,7 +21,7 @@ A proof of concept on 2026-12-03 set up the Cloud Device and its Snapshot:
 5. **Live smoke:** `scripts/live-smoke.mjs` and the manual `live.yml`:
    - find the device and the Snapshot by name, start it with the Snapshot's firmware and `maxRuntime` 900 s;
    - zip `test/fixtures/channel` with roku-perf's `withBsprof` manifest, install it;
-   - flow: launch `dev`, `until activeApp dev`, press Down 3 times;
+   - flow: launch `dev` and `until activeApp dev`; then, while a 15 s profile is captured, press Down 3 times;
    - capture a 15 s profile (`captureBsprof`), check `endedBy: 'device'`;
    - in `finally`, stop only the Run this client started (`stopStartedRuns`) and wait for `shutdown`; SIGINT/SIGTERM (a cancelled job) stops it too.
 

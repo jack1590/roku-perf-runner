@@ -8,6 +8,7 @@ const STATE = /^[a-z]{1,16}$/;
  * each tag is read once, and a tag that never closes ends the search.
  */
 function attr(xml: string, tag: string, name: string, safe: RegExp): string | undefined {
+  if (typeof xml !== 'string') return undefined;
   const s = xml.slice(0, MAX_XML);
   const open = `<${tag}`;
   const value = new RegExp(`\\s${name}="([^"]*)"`);
