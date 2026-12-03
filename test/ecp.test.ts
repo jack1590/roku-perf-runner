@@ -22,12 +22,12 @@ test('readers return undefined for garbage, truncated and huge input', () => {
     assert.equal(activeAppId(xml), undefined);
     assert.equal(mediaState(xml), undefined);
   }
-  // Work is bounded by the input's real size: a long run of unclosed tags returns quickly.
-  const huge = '<app '.repeat(200_000) + '<player ' + 'a="b" '.repeat(100_000);
-  const started = Date.now();
-  assert.equal(activeAppId(huge), undefined);
-  assert.equal(mediaState(huge), undefined);
-  assert.ok(Date.now() - started < 1_000, 'reader took too long');
+  // Worst case for each reader: unclosed tags filling the whole 64 KiB window, then much more.
+  for (const [read, tag] of [[activeAppId, '<app '], [mediaState, '<player ']] as const) {
+    const started = Date.now();
+    assert.equal(read(tag.repeat(200_000)), undefined);
+    assert.ok(Date.now() - started < 1_000, `${tag.trim()} reader took too long`);
+  }
 });
 
 test('values are limited to safe characters', () => {

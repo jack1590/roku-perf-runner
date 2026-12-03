@@ -1,6 +1,6 @@
 /** ECP answers are untrusted: read at most this much, and only values made of safe characters. */
 const MAX_XML = 64 * 1024;
-// `[^>]*` stops at the end of a tag. Many unclosed tags still cost quadratic time, which the cap keeps under ~0.2 s.
+// `[^>]*` stops at the end of a tag. Many unclosed tags still cost quadratic time; the cap bounds it (tested under 1 s).
 const APP_ID = /<app(?=\s)[^>]*?\sid="([A-Za-z0-9_]{1,32})"/;
 const PLAYER_STATE = /<player(?=\s)[^>]*?\sstate="([a-z]{1,16})"/;
 
