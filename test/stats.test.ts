@@ -61,3 +61,10 @@ test('bad samples give bad_input naming the metric and the side', () => {
   assert.throws(() => compare({ fps: [60] }, { fps: [] }, { thresholdPct: 5 }), { code: 'bad_input', message: /fps.*head/ });
   assert.throws(() => compare({ fps: null as unknown as number[] }, { fps: [1] }, { thresholdPct: 5 }), { code: 'bad_input', message: /fps.*base/ });
 });
+
+test('compare refuses sample maps that are not objects', () => {
+  for (const bad of [null, undefined, 5, 'x', [[1]]]) {
+    assert.throws(() => compare(bad as unknown as Record<string, number[]>, {}, { thresholdPct: 5 }), { code: 'bad_input' });
+    assert.throws(() => compare({}, bad as unknown as Record<string, number[]>, { thresholdPct: 5 }), { code: 'bad_input' });
+  }
+});

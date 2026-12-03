@@ -40,6 +40,9 @@ function medianOf(samples: Samples, metric: string, side: string): number {
 export function compare(base: Samples, head: Samples, opts: CompareOptions): { rows: Row[]; missing: string[] } {
   const { thresholdPct } = opts;
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
+  for (const [side, m] of [['base', base], ['head', head]] as const) {
+    if (typeof m !== 'object' || m === null || Array.isArray(m)) throw new RunnerError('bad_input', `${side} must be an object of metric samples`);
+  }
   const higher = new Set(opts.higherIsBetter ?? []);
   const names = [...new Set([...Object.keys(base), ...Object.keys(head)])].sort();
   const rows: Row[] = [];

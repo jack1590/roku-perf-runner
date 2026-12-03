@@ -44,3 +44,15 @@ test('readers match the tag name exactly', () => {
   assert.equal(activeAppId('<app-x id="evil"/><app id="dev">X</app>'), 'dev');
   assert.equal(mediaState('<player-x state="play"/><player state="pause"/>'), 'pause');
 });
+
+test('reader work grows linearly: 4x the unclosed tags takes far less than 16x the time', () => {
+  const time = (n: number) => {
+    const xml = '<app a="b" '.repeat(n); // unclosed: the slow case for a regex
+    const t = process.hrtime.bigint();
+    for (let k = 0; k < 5; k++) activeAppId(xml);
+    return Number(process.hrtime.bigint() - t);
+  };
+  time(1000); // warm up
+  const ratio = time(5800) / time(1450);
+  assert.ok(ratio < 8, `ratio ${ratio.toFixed(1)}`);
+});
