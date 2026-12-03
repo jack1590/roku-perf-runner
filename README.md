@@ -16,7 +16,7 @@ Node 22 or later.
 
 ## Flows
 
-A flow is a name and a list of steps. Each step has exactly one action:
+A flow is a name and a list of steps. Each step has exactly one action. Times are in ms, at most 600 000 (10 min); `everyMs` is at least 100.
 
 | Step | What it does |
 | --- | --- |
@@ -53,13 +53,13 @@ const { rows, missing } = compare(
 //        { metric: 'launch_ms', base: 1050, head: 1280, deltaPct: 21.90…, verdict: 'worse' }]
 ```
 
-Each metric's median is compared. A change within `thresholdPct` (inclusive) is `same`. Smaller is better unless the metric is in `higherIsBetter`. Metrics only one build has are listed in `missing`.
+Each metric's median is compared. A change within `thresholdPct` (inclusive) is `same`. Smaller is better unless the metric is in `higherIsBetter`. Metrics only one build has are listed in `missing`. A zero base gives `deltaPct` ±`Infinity`, which `JSON.stringify` writes as `null`.
 
 ## Live smoke
 
 `npm run live` starts one billed RCE Run (at most 15 min), sideloads `test/fixtures/channel` with the profiler on, runs a short flow, captures a 15 s profile, and always stops the Run it started. It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
 
-In GitHub it runs only by hand: the `Live smoke (RCE)` workflow, with the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
+In GitHub it runs only by hand: the `Live smoke (RCE)` workflow from the Actions tab, or the `run-live` label on a PR. It uses the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
 
 ## License
 
