@@ -22,8 +22,8 @@ test('readers return undefined for garbage, truncated and huge input', () => {
     assert.equal(activeAppId(xml), undefined);
     assert.equal(mediaState(xml), undefined);
   }
-  // Worst case for each reader: unclosed tags filling the whole 64 KiB window, then much more.
-  for (const [read, tag] of [[activeAppId, '<app '], [mediaState, '<player ']] as const) {
+  // Worst case for each reader: matching tags without the attribute, filling the 64 KiB window and more.
+  for (const [read, tag] of [[activeAppId, '<app a="b">'], [mediaState, '<player a="b">']] as const) {
     const started = Date.now();
     assert.equal(read(tag.repeat(200_000)), undefined);
     assert.ok(Date.now() - started < 1_000, `${tag.trim()} reader took too long`);
@@ -47,12 +47,12 @@ test('readers match the tag name exactly', () => {
 
 test('reader work grows linearly: 4x the unclosed tags takes far less than 16x the time', () => {
   const time = (n: number) => {
-    const xml = '<app a="b" '.repeat(n); // unclosed: the slow case for a regex
+    const xml = '<app a="b">'.repeat(n); // every tag is read: the reader's slowest input
     const t = process.hrtime.bigint();
     for (let k = 0; k < 5; k++) activeAppId(xml);
     return Number(process.hrtime.bigint() - t);
   };
   time(1000); // warm up
-  const ratio = time(5800) / time(1450);
+  const ratio = time(5900) / time(1475);
   assert.ok(ratio < 8, `ratio ${ratio.toFixed(1)}`);
 });
