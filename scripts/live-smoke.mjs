@@ -107,8 +107,11 @@ try {
   console.error(e);
   failed = true;
 } finally {
-  // After a signal its handler does the stop and exits.
-  if (!stopping && !(await stopOwnRuns(30_000, 3))) failed = true;
+  // After a signal its handler does the stop and exits. Once this stop begins, signals are ignored.
+  if (!stopping) {
+    stopping = true;
+    if (!(await stopOwnRuns(30_000, 3))) failed = true;
+  }
   console.log('done');
 }
 if (failed) process.exitCode = 1;
