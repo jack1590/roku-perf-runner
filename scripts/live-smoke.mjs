@@ -63,25 +63,29 @@ async function stopOwnRuns(timeoutMs, attempts) {
   return false;
 }
 
-// A cancelled CI job gets SIGINT, then SIGTERM about 7.5 s later. Repeats are ignored so the stop finishes.
+// A cancelled CI job gets SIGINT, then SIGTERM about 7.5 s later; the handler fits in that gap. Repeats are ignored so the stop finishes.
 let stopping = false;
+let starting;
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
   process.on(sig, async () => {
     if (stopping) return;
     stopping = true;
     console.error(`${sig}: stopping the Run`);
-    await stopOwnRuns(7000, 1);
+    // A start still waiting for its answer may not track its Run yet: give it up to 4 s to settle.
+    await Promise.race([starting?.catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+    await stopOwnRuns(3000, 1);
     process.exit(code);
   });
 }
 
 let failed = false;
 try {
-  await rce.start(device.id, {
+  starting = rce.start(device.id, {
     snapshotId: snapshot.id,
     firmwareVersionId: snapshot.firmware_version_id ?? undefined,
     maxRuntime: MAX_RUNTIME_S,
   });
+  await starting;
   const ready = await rce.waitUntilReady(device.id);
   const instance = rce.instance(ready);
   console.log('install', (await instance.install(zip, 'fixture.zip')).outcome);

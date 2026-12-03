@@ -39,3 +39,8 @@ test('readers match the real attribute, not one that ends the same way', () => {
   assert.equal(activeAppId('<app data-id="evil" id="dev">X</app>'), 'dev');
   assert.equal(mediaState('<player prestate="play" state="pause"/>'), 'pause');
 });
+
+test('readers match the tag name exactly', () => {
+  assert.equal(activeAppId('<app-x id="evil"/><app id="dev">X</app>'), 'dev');
+  assert.equal(mediaState('<player-x state="play"/><player state="pause"/>'), 'pause');
+});

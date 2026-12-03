@@ -1,8 +1,8 @@
 /** ECP answers are untrusted: read at most this much, and only values made of safe characters. */
 const MAX_XML = 64 * 1024;
 // `[^>]*` stops at the end of a tag. Many unclosed tags still cost quadratic time, which the cap keeps under ~0.2 s.
-const APP_ID = /<app\b[^>]*?\sid="([A-Za-z0-9_]{1,32})"/;
-const PLAYER_STATE = /<player\b[^>]*?\sstate="([a-z]{1,16})"/;
+const APP_ID = /<app(?=\s)[^>]*?\sid="([A-Za-z0-9_]{1,32})"/;
+const PLAYER_STATE = /<player(?=\s)[^>]*?\sstate="([a-z]{1,16})"/;
 
 /** The id of the app in `query/active-app` (`dev` for a sideloaded channel); undefined on the Home screen. */
 export function activeAppId(xml: string): string | undefined {
