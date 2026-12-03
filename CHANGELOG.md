@@ -1,0 +1,10 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (0.x until v1.0.0).
+
+## [Unreleased]
+
+### Added
+- `runFlow`: runs a flow (ECP keys, fixed waits, waits until the active app or the media player state matches) on any `Device`, such as a roku-rce `RceInstance`, and times each step.
+- `median` and `compare`: per-metric medians of two builds and a `better` / `same` / `worse` verdict against a threshold.
+- Manual live smoke workflow: one RCE Run from a Snapshot, a fixture channel, a flow, a profiler capture, and the device always stopped.

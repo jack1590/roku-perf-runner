@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runFlow, validateFlow, type Device, type Flow } from '../src/flow.js';
+
+/** A fake device and clock: time moves only when the flow sleeps. */
+function fake(answers: { activeApp?: () => string; mediaState?: () => string } = {}) {
+  let t = 0;
+  const calls: string[] = [];
+  const device: Device = {
+    async keypress(key) { calls.push(`key ${key}`); },
+    async ecp(path, method = 'GET') {
+      calls.push(`${method} ${path}`);
+      if (path === 'query/active-app') return answers.activeApp?.() ?? '<active-app><app>Roku</app></active-app>';
+      if (path === 'query/media-player') return answers.mediaState?.() ?? '<player error="false" state="close"/>';
+      return '';
+    },
+  };
+  const opts = { now: () => t, sleep: async (ms: number) => { t += ms; } };
+  return { device, calls, opts, time: () => t };
+}
+
+test('runs steps in order: launch, keys with gaps, waits', async () => {
+  const f = fake();
+  const flow: Flow = { name: 'browse', steps: [{ launch: 'dev' }, { press: 'Down', times: 3, gapMs: 200 }, { wait: 1000 }, { press: 'Select' }] };
+  const r = await runFlow(f.device, flow, f.opts);
+  assert.equal(r.ok, true);
+  assert.deepEqual(f.calls, ['POST launch/dev', 'key Down', 'key Down', 'key Down', 'key Select']);
+  assert.equal(r.steps.length, 4);
+  assert.equal(r.steps[1].ms, 400); // two gaps between three presses
+  assert.equal(r.steps[2].ms, 1000);
+  assert.equal(r.ms, 1400);
+});
+
+test('until polls ECP until the active app or the player state matches', async () => {
+  let polls = 0;
+  const f = fake({
+    activeApp: () => (++polls < 3 ? '<active-app><app>Roku</app></active-app>' : '<active-app><app id="dev">App</app></active-app>'),
+    mediaState: () => '<player state="play"/>',
+  });
+  const r = await runFlow(f.device, { name: 'start', steps: [{ until: { activeApp: 'dev' }, everyMs: 250 }, { until: { mediaState: 'play' } }] }, f.opts);
+  assert.equal(r.ok, true);
+  assert.equal(polls, 3);
+  assert.equal(r.steps[0].ms, 500);
+});
+
+test('until fails with a timeout and stops the flow there', async () => {
+  const f = fake();
+  const r = await runFlow(f.device, { name: 'play', steps: [{ until: { mediaState: 'play' }, timeoutMs: 2000, everyMs: 500 }, { press: 'Back' }] }, f.opts);
+  assert.equal(r.ok, false);
+  assert.equal(r.steps.length, 1);
+  assert.match(r.steps[0].error ?? '', /timeout.*mediaState play.*last: close/);
+  assert.ok(!f.calls.includes('key Back'));
+  assert.ok(f.time() <= 2500);
+});
+
+test('a device error fails the step with its message; probe errors keep polling until the timeout', async () => {
+  const f = fake({ activeApp: () => { throw new Error('ecp_forbidden'); } });
+  const r = await runFlow(f.device, { name: 'x', steps: [{ until: { activeApp: 'dev' }, timeoutMs: 1000 }] }, f.opts);
+  assert.equal(r.ok, false);
+  assert.match(r.steps[0].error ?? '', /ecp_forbidden/);
+
+  const g = fake();
+  g.device.keypress = async () => { throw new Error('run_ended'); };
+  const r2 = await runFlow(g.device, { name: 'y', steps: [{ press: 'Home' }] }, g.opts);
+  assert.equal(r2.ok, false);
+  assert.match(r2.steps[0].error ?? '', /run_ended/);
+});
+
+test('validateFlow refuses bad steps before anything is sent', async () => {
+  const bad: unknown[] = [
+    { name: '', steps: [] },
+    { name: 'x', steps: 'nope' },
+    { name: 'x', steps: [{}] },
+    { name: 'x', steps: [{ press: '../launch/12' }] },
+    { name: 'x', steps: [{ press: 'Down', times: 0 }] },
+    { name: 'x', steps: [{ press: 'Down', times: 51 }] },
+    { name: 'x', steps: [{ press: 'Down', gapMs: -1 }] },
+    { name: 'x', steps: [{ wait: Infinity }] },
+    { name: 'x', steps: [{ until: { activeApp: 'dev' }, timeoutMs: 0 }] },
+    { name: 'x', steps: [{ until: { color: 'red' } }] },
+    { name: 'x', steps: [{ launch: 'dev/../x' }] },
+    { name: 'x', steps: [{ press: 'Down', wait: 5 }] },
+  ];
+  for (const flow of bad) assert.throws(() => validateFlow(flow), { code: 'bad_flow' }, JSON.stringify(flow));
+  const f = fake();
+  await assert.rejects(runFlow(f.device, { name: 'x', steps: [{ press: 'Down' }, { press: '%2F' }] } as Flow, f.opts), { code: 'bad_flow' });
+  assert.deepEqual(f.calls, []);
+});
+
+test('literal keys and numeric channel ids are allowed', () => {
+  assert.doesNotThrow(() => validateFlow({ name: 'search', steps: [{ launch: '12345' }, { press: 'Lit_a' }, { press: 'InstantReplay' }] }));
+});
