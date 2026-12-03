@@ -29,7 +29,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 ### M1 — Compare two builds
 - **Goal:** one call compares build A and build B and writes a report.
-- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it.
+- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it. The report states the RCE minutes the comparison used, and an A/B comparison with the default repeats fits in one Run's `maxRuntime`.
 - **Steps:** 1a metrics from `.bsprof` (bsprof-cli) and Resource Monitor sessions; 1b Resource Monitor capture on Linux CI (roku-perf 0.3.0); 1c `compareBuilds()` with N repeats, JSON + Markdown report, thresholds and exit code; 1d CLI for CI steps.
 
 ### M2 — First consumer
@@ -37,6 +37,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 ## Later
 
+- **LAN devices:** a `Device` for a Roku on the local network (ECP plus the dev password), so teams without RCE can run the same flows and comparison.
 - **Device pool:** run builds or repeats on several Cloud Devices in parallel.
 - **Noise gate:** per-metric noise bands learned from A/A runs.
 
