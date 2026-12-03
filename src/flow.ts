@@ -36,11 +36,14 @@ export interface FlowResult {
 export interface FlowOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Longest wait for one key press or launch to answer. Default 30000. */
+  callTimeoutMs?: number;
 }
 
 const DEFAULT_GAP_MS = 250;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_EVERY_MS = 500;
+const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const MAX_TIMES = 50;
 // Node turns a delay above 2^31-1 ms into 1 ms, and a tiny poll gap floods a billed device.
 const MAX_MS = 600_000;
@@ -123,14 +126,22 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-async function runStep(device: Device, step: Step, now: () => number, sleep: (ms: number) => Promise<void>): Promise<void> {
-  if ('launch' in step) return void (await device.ecp(`launch/${step.launch}`, 'POST'));
+async function runStep(device: Device, step: Step, now: () => number, sleep: (ms: number) => Promise<void>, callMs: number): Promise<void> {
+  // A device call that never answers would stall the flow while the Run keeps billing.
+  const call = async (p: Promise<unknown>) => {
+    try {
+      await within(p, callMs);
+    } catch (e) {
+      throw e === LATE ? new Error(`no answer from the device in ${callMs} ms`) : e;
+    }
+  };
+  if ('launch' in step) return call(device.ecp(`launch/${step.launch}`, 'POST'));
   if ('wait' in step) return sleep(step.wait);
   if ('press' in step) {
     const times = step.times ?? 1;
     for (let n = 0; n < times; n++) {
       if (n > 0) await sleep(step.gapMs ?? DEFAULT_GAP_MS);
-      await device.keypress(step.press);
+      await call(device.keypress(step.press));
     }
     return;
   }
@@ -165,7 +176,7 @@ export async function runFlow(device: Device, flow: Flow, opts: FlowOptions = {}
   for (const step of flow.steps) {
     const t = now();
     try {
-      await runStep(device, step, now, sleep);
+      await runStep(device, step, now, sleep, opts.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS);
       steps.push({ step, ms: now() - t });
     } catch (e) {
       steps.push({ step, ms: now() - t, error: (e as Error).message });

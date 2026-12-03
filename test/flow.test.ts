@@ -122,3 +122,15 @@ test('until fails at its timeout even when a probe never answers', async () => {
   assert.match(r.steps[0].error ?? '', /timeout.*activeApp dev/);
   assert.ok(Date.now() - started < 2_000, 'the hanging probe held the step');
 });
+
+test('a key press or launch that never answers fails its step at callTimeoutMs', async () => {
+  const never = () => new Promise<never>(() => {});
+  for (const [device, step] of [
+    [{ keypress: never, ecp: async () => '' }, { press: 'Down' }],
+    [{ keypress: async () => {}, ecp: never }, { launch: 'dev' }],
+  ] as [Device, Flow['steps'][number]][]) {
+    const r = await runFlow(device, { name: 'hang', steps: [step] }, { callTimeoutMs: 100 });
+    assert.equal(r.ok, false);
+    assert.match(r.steps[0].error ?? '', /no answer from the device in 100 ms/);
+  }
+});

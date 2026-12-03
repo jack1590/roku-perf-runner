@@ -11,17 +11,16 @@ on:
 permissions:
   contents: read
 
-# One Run per Cloud Device at a time.
-concurrency:
-  group: live-${{ vars.RCE_DEVICE }}
-  cancel-in-progress: false
-
 jobs:
   smoke:
     # Fork PRs get no secrets; the label check keeps other labels from starting a Run.
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # One Run per Cloud Device at a time. On the job, so skipped label events never join the queue.
+    concurrency:
+      group: live-${{ vars.RCE_DEVICE }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
