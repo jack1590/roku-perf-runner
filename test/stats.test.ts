@@ -49,3 +49,9 @@ test('compare validates the threshold', () => {
   assert.throws(() => compare({}, {}, { thresholdPct: -1 }), { code: 'bad_input' });
   assert.throws(() => compare({}, {}, { thresholdPct: NaN }), { code: 'bad_input' });
 });
+
+test('compare ignores inherited names and keeps decimal thresholds exact', () => {
+  const { rows, missing } = compare({ a: [1.2], b: [0.7] }, { a: [1.26], b: [0.735], constructor: [1] }, { thresholdPct: 5 });
+  assert.deepEqual(missing, ['constructor']);
+  assert.deepEqual(rows.map((r) => r.verdict), ['same', 'same']); // both exactly +5 %
+});

@@ -9,6 +9,7 @@ export interface Row {
   metric: string;
   base: number;
   head: number;
+  /** Change from base in percent. ±Infinity when base is 0 (JSON writes it as null). */
   deltaPct: number;
   verdict: Verdict;
 }
@@ -36,16 +37,16 @@ export function compare(base: Samples, head: Samples, opts: CompareOptions): { r
   const rows: Row[] = [];
   const missing: string[] = [];
   for (const metric of names) {
-    if (!(metric in base && metric in head)) {
+    if (!(Object.hasOwn(base, metric) && Object.hasOwn(head, metric))) {
       missing.push(metric);
       continue;
     }
     const b = median(base[metric]);
     const h = median(head[metric]);
-    // Multiply first so exact thresholds stay exact (5 %, not 5.000000000000001 %).
     const deltaPct = b === 0 ? (h === 0 ? 0 : h > 0 ? Infinity : -Infinity) : ((h - b) * 100) / Math.abs(b);
     const improved = higher.has(metric) ? deltaPct > 0 : deltaPct < 0;
-    const verdict: Verdict = Math.abs(deltaPct) <= thresholdPct ? 'same' : improved ? 'better' : 'worse';
+    // The slack absorbs float rounding: 1.2 -> 1.26 computes as 5.000000000000004 %.
+    const verdict: Verdict = Math.abs(deltaPct) <= thresholdPct + 1e-9 ? 'same' : improved ? 'better' : 'worse';
     rows.push({ metric, base: b, head: h, deltaPct, verdict });
   }
   return { rows, missing };

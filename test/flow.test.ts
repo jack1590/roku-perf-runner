@@ -94,3 +94,22 @@ test('literal keys and numeric channel ids are allowed', () => {
 
 // Compile-time check: a roku-rce instance can be passed as the device.
 export const rceFits = (i: RceInstance): Device => i;
+
+test('validateFlow caps times so Node never turns a huge delay into 1 ms', () => {
+  for (const step of [
+    { wait: 1e15 },
+    { press: 'Down', times: 2, gapMs: 600_001 },
+    { until: { activeApp: 'dev' }, timeoutMs: 600_001 },
+    { until: { activeApp: 'dev' }, everyMs: 99 },
+    { until: { activeApp: 'dev' }, everyMs: 600_001 },
+  ]) {
+    assert.throws(() => validateFlow({ name: 'x', steps: [step] }), { code: 'bad_flow' }, JSON.stringify(step));
+  }
+  assert.doesNotThrow(() => validateFlow({ name: 'x', steps: [{ wait: 600_000 }, { until: { mediaState: 'play' }, timeoutMs: 600_000, everyMs: 100 }] }));
+});
+
+test('validateFlow refuses inherited property names as actions or probes', () => {
+  for (const step of [{ constructor: 1 }, { toString: 1 }, JSON.parse('{"__proto__":1}'), { until: { constructor: 'x' } }]) {
+    assert.throws(() => validateFlow({ name: 'x', steps: [step] }), { code: 'bad_flow' }, JSON.stringify(step));
+  }
+});

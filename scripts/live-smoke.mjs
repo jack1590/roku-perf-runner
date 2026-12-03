@@ -40,13 +40,34 @@ const device = await rce.findDevice(deviceRef);
 const snapshot = (await rce.listSnapshots(device.id)).find((s) => s.name === snapshotName);
 if (!snapshot?.ready) throw new Error(`Snapshot ${snapshotName} of ${device.name} is missing or not ready.`);
 const zip = fixtureZip();
+const billingWarning = `::error::A Run may still be billing on Cloud Device ${device.id} (${device.name}): stop it in the RCE portal.`;
 
-// A cancelled CI job gets SIGINT or SIGTERM: stop the Run before exiting so it stops billing.
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.once(sig, async () => {
+/**
+ * Stops the Runs this client started, retrying while a stop fails, and returns false if one may
+ * still be billing. A Run someone else started on the device is never touched.
+ */
+async function stopOwnRuns(timeoutMs) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const r = await rce.stopStartedRuns({ timeoutMs });
+    console.log('stop', JSON.stringify(r));
+    if (r.stopped.length) await rce.waitUntilShutdown(device.id).catch((e) => console.error('shutdown wait', e.message));
+    if (!r.failed.length) return true;
+  }
+  console.error(billingWarning);
+  return false;
+}
+
+// A cancelled CI job gets SIGINT, then SIGTERM about 7.5 s later. Repeats are ignored so the stop finishes.
+let stopping = false;
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
     console.error(`${sig}: stopping the Run`);
-    console.error(JSON.stringify(await rce.stopStartedRuns()));
-    process.exit(130);
+    const r = await rce.stopStartedRuns({ timeoutMs: 7000 });
+    console.error('stop', JSON.stringify(r));
+    if (r.failed.length) console.error(billingWarning);
+    process.exit(code);
   });
 }
 
@@ -78,11 +99,8 @@ try {
   console.error(e);
   failed = true;
 } finally {
-  // Only Runs this client started: a Run someone else started on the device is left alone.
-  const stopped = await rce.stopStartedRuns({ timeoutMs: 30_000 });
-  console.log('stop', JSON.stringify(stopped));
-  if (stopped.failed.length) failed = true;
-  if (stopped.stopped.length) await rce.waitUntilShutdown(device.id);
+  // After a signal its handler does the stop and exits.
+  if (!stopping && !(await stopOwnRuns(30_000))) failed = true;
   console.log('done');
 }
 if (failed) process.exitCode = 1;

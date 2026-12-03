@@ -42,6 +42,9 @@ const DEFAULT_GAP_MS = 250;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_EVERY_MS = 500;
 const MAX_TIMES = 50;
+// Node turns a delay above 2^31-1 ms into 1 ms, and a tiny poll gap floods a billed device.
+const MAX_MS = 600_000;
+const MIN_EVERY_MS = 100;
 
 // Keys and ids end up in ECP URL paths, so only plain names pass: no `/`, `.` or `%`.
 const KEY = /^(?:Lit_[A-Za-z0-9]|[A-Za-z][A-Za-z0-9]{0,31})$/;
@@ -56,8 +59,8 @@ const ALLOWED: Record<string, string[]> = {
 };
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-const isMs = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
-const isPositiveMs = (x: unknown): x is number => isMs(x) && x > 0;
+const isMs = (x: unknown, min = 0): x is number => typeof x === 'number' && x >= min && x <= MAX_MS;
+const own = (o: object, k: string) => Object.hasOwn(o, k);
 
 function fail(i: number, why: string): never {
   throw new RunnerError('bad_flow', `step ${i}: ${why}`);
@@ -65,7 +68,7 @@ function fail(i: number, why: string): never {
 
 function checkStep(s: unknown, i: number): void {
   if (!isObject(s)) fail(i, 'not an object');
-  const actions = Object.keys(s).filter((k) => k in ALLOWED);
+  const actions = Object.keys(s).filter((k) => own(ALLOWED, k));
   if (actions.length !== 1) fail(i, `needs exactly one of ${Object.keys(ALLOWED).join(', ')}`);
   const action = actions[0];
   const extra = Object.keys(s).filter((k) => !ALLOWED[action].includes(k));
@@ -77,19 +80,19 @@ function checkStep(s: unknown, i: number): void {
     if (s.times !== undefined && !(Number.isInteger(s.times) && (s.times as number) >= 1 && (s.times as number) <= MAX_TIMES)) {
       fail(i, `times must be 1..${MAX_TIMES}`);
     }
-    if (s.gapMs !== undefined && !isMs(s.gapMs)) fail(i, 'bad gapMs');
+    if (s.gapMs !== undefined && !isMs(s.gapMs)) fail(i, `gapMs must be 0..${MAX_MS}`);
   }
-  if (action === 'wait' && !isMs(s.wait)) fail(i, 'bad wait');
+  if (action === 'wait' && !isMs(s.wait)) fail(i, `wait must be 0..${MAX_MS}`);
   if (action === 'until') {
     const p = s.until;
     if (!isObject(p) || Object.keys(p).length !== 1) fail(i, 'until needs one probe');
-    if ('activeApp' in p) {
+    if (own(p, 'activeApp')) {
       if (!(typeof p.activeApp === 'string' && APP_ID.test(p.activeApp))) fail(i, 'bad activeApp');
-    } else if ('mediaState' in p) {
+    } else if (own(p, 'mediaState')) {
       if (!(typeof p.mediaState === 'string' && STATE.test(p.mediaState))) fail(i, 'bad mediaState');
     } else fail(i, 'unknown probe');
-    if (s.timeoutMs !== undefined && !isPositiveMs(s.timeoutMs)) fail(i, 'bad timeoutMs');
-    if (s.everyMs !== undefined && !isPositiveMs(s.everyMs)) fail(i, 'bad everyMs');
+    if (s.timeoutMs !== undefined && !isMs(s.timeoutMs, 1)) fail(i, `timeoutMs must be 1..${MAX_MS}`);
+    if (s.everyMs !== undefined && !isMs(s.everyMs, MIN_EVERY_MS)) fail(i, `everyMs must be ${MIN_EVERY_MS}..${MAX_MS}`);
   }
 }
 

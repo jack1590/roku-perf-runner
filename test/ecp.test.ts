@@ -34,3 +34,8 @@ test('values are limited to safe characters', () => {
   assert.equal(activeAppId('<app id="../../x">X</app>'), undefined);
   assert.equal(mediaState('<player state="play&quot;"/>'), undefined);
 });
+
+test('readers match the real attribute, not one that ends the same way', () => {
+  assert.equal(activeAppId('<app data-id="evil" id="dev">X</app>'), 'dev');
+  assert.equal(mediaState('<player prestate="play" state="pause"/>'), 'pause');
+});

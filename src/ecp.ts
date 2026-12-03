@@ -1,8 +1,8 @@
 /** ECP answers are untrusted: read at most this much, and only values made of safe characters. */
 const MAX_XML = 64 * 1024;
-// `[^>]*` cannot backtrack across tags, so each regex runs in time linear in the (capped) input.
-const APP_ID = /<app\b[^>]*?\bid="([A-Za-z0-9_]{1,32})"/;
-const PLAYER_STATE = /<player\b[^>]*?\bstate="([a-z]{1,16})"/;
+// `[^>]*` stops at the end of a tag. Many unclosed tags still cost quadratic time, which the cap keeps under ~0.2 s.
+const APP_ID = /<app\b[^>]*?\sid="([A-Za-z0-9_]{1,32})"/;
+const PLAYER_STATE = /<player\b[^>]*?\sstate="([a-z]{1,16})"/;
 
 /** The id of the app in `query/active-app` (`dev` for a sideloaded channel); undefined on the Home screen. */
 export function activeAppId(xml: string): string | undefined {
