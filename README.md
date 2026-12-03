@@ -1,0 +1,66 @@
+# roku-perf-runner
+
+Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://developer.roku.com/) (RCE) Cloud Device or any device that takes ECP, and compares two builds metric by metric. It builds on [roku-rce](https://www.npmjs.com/package/roku-rce) (device control) and [roku-perf](https://www.npmjs.com/package/roku-perf) (profiler and Resource Monitor capture).
+
+> **Not affiliated with Roku.**
+
+Status: 0.x, M0. Flows and `compare` work; collecting metrics from captures and comparing two builds in one call come in M1 (see `docs/ROADMAP.md`).
+
+## Install
+
+```sh
+npm install roku-perf-runner
+```
+
+Node 22 or later.
+
+## Flows
+
+A flow is a name and a list of steps. Each step has exactly one action:
+
+| Step | What it does |
+| --- | --- |
+| `{ launch: 'dev' }` | ECP `launch/<id>` (the sideloaded channel is `dev`; store channels use their numeric id). |
+| `{ press: 'Down', times?: 3, gapMs?: 250 }` | Presses a remote key `times` times (1 to 50), `gapMs` apart. `Lit_a` types one character. |
+| `{ wait: 1000 }` | Waits a fixed time in ms. |
+| `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. Fails with `timeout` after `timeoutMs`. |
+
+```js
+import { RceClient } from 'roku-rce';
+import { runFlow, validateFlow } from 'roku-perf-runner';
+
+const rce = new RceClient({ token: process.env.RCE_TOKEN });
+const device = await rce.waitUntilReady((await rce.findDevice('perf-poc-1')).id); // already started
+const flow = validateFlow(JSON.parse(flowJson)); // throws bad_flow before anything is sent
+
+const result = await runFlow(rce.instance(device), flow);
+// { name, ok, ms, steps: [{ step, ms, error? }] }; stops at the first failed step
+```
+
+`runFlow` takes any object with `keypress(key)` and `ecp(path, method)`, so a LAN device works with a small wrapper. Keys and channel ids are checked before anything is sent: a flow file can't reach other ECP paths.
+
+## Compare
+
+```js
+import { compare } from 'roku-perf-runner';
+
+const { rows, missing } = compare(
+  { launch_ms: [1000, 1100, 1050], fps: [58, 60, 59] }, // base build: samples per metric
+  { launch_ms: [1300, 1250, 1280], fps: [59, 60, 59] }, // head build
+  { thresholdPct: 5, higherIsBetter: ['fps'] },
+);
+// rows: [{ metric: 'fps', base: 59, head: 59, deltaPct: 0, verdict: 'same' },
+//        { metric: 'launch_ms', base: 1050, head: 1280, deltaPct: 21.90…, verdict: 'worse' }]
+```
+
+Each metric's median is compared. A change within `thresholdPct` (inclusive) is `same`. Smaller is better unless the metric is in `higherIsBetter`. Metrics only one build has are listed in `missing`.
+
+## Live smoke
+
+`npm run live` starts one billed RCE Run (at most 15 min), sideloads `test/fixtures/channel` with the profiler on, runs a short flow, captures a 15 s profile, and always stops the Run it started. It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+
+In GitHub it runs only by hand: the `Live smoke (RCE)` workflow, with the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
+
+## License
+
+MIT

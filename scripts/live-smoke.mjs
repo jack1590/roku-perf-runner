@@ -1,0 +1,88 @@
+// Live smoke on a Roku Cloud Emulator: STARTS ONE BILLED RCE RUN and always stops it.
+// Starts the Cloud Device from its Snapshot, sideloads test/fixtures/channel with the profiler on,
+// runs a short flow, captures a 15 s profile, then stops the device and waits for `shutdown`.
+//
+//   RCE_TOKEN=... RCE_DEV_PASSWORD=... RCE_DEVICE=perf-poc-1 RCE_SNAPSHOT=perf-ready npm run live
+//
+// The Snapshot needs Network access = Permissive (ECP answers 403 in Limited mode) and dev mode on.
+// Optional: OUT (default out).
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { RceClient } from 'roku-rce';
+import { captureBsprof, withBsprof } from 'roku-perf';
+import { runFlow } from '../dist/index.js';
+
+const MAX_RUNTIME_S = 900;
+const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: deviceRef, RCE_SNAPSHOT: snapshotName } = process.env;
+if (!token || !devPassword || !deviceRef || !snapshotName) {
+  throw new Error('Set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT.');
+}
+const out = process.env.OUT ?? 'out';
+
+/** The fixture channel as a zip, with the profiler streaming to the network. */
+function fixtureZip() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-'));
+  try {
+    cpSync('test/fixtures/channel', dir, { recursive: true });
+    const manifest = path.join(dir, 'manifest');
+    writeFileSync(manifest, withBsprof(readFileSync(manifest, 'utf8')));
+    execFileSync('zip', ['-qr', path.join(dir, 'channel.zip'), 'manifest', 'source', 'components'], { cwd: dir });
+    return readFileSync(path.join(dir, 'channel.zip'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const rce = new RceClient({ token, devPassword });
+const device = await rce.findDevice(deviceRef);
+const snapshot = (await rce.listSnapshots(device.id)).find((s) => s.name === snapshotName);
+if (!snapshot?.ready) throw new Error(`Snapshot ${snapshotName} of ${device.name} is missing or not ready.`);
+const zip = fixtureZip();
+
+// A cancelled CI job gets SIGINT or SIGTERM: stop the Run before exiting so it stops billing.
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.once(sig, async () => {
+    console.error(`${sig}: stopping the Run`);
+    console.error(JSON.stringify(await rce.stopStartedRuns()));
+    process.exit(130);
+  });
+}
+
+let failed = false;
+try {
+  await rce.start(device.id, {
+    snapshotId: snapshot.id,
+    firmwareVersionId: snapshot.firmware_version_id ?? undefined,
+    maxRuntime: MAX_RUNTIME_S,
+  });
+  const ready = await rce.waitUntilReady(device.id);
+  const instance = rce.instance(ready);
+  console.log('install', (await instance.install(zip, 'fixture.zip')).outcome);
+
+  const flow = {
+    name: 'smoke',
+    steps: [{ launch: 'dev' }, { until: { activeApp: 'dev' }, timeoutMs: 30_000 }, { press: 'Down', times: 3, gapMs: 500 }],
+  };
+  const r = await runFlow(instance, flow);
+  console.log('flow', JSON.stringify(r));
+  if (!r.ok) failed = true;
+
+  // The capture ends by pressing Home, so it runs after the flow.
+  const target = { instanceUrl: ready.running_device?.instance_api_url, token };
+  const b = await captureBsprof({ target, out: path.join(out, 'smoke.bsprof'), seconds: 15 });
+  console.log('bsprof', b);
+  if (b.endedBy !== 'device' || b.bytes === 0) failed = true;
+} catch (e) {
+  console.error(e);
+  failed = true;
+} finally {
+  // Only Runs this client started: a Run someone else started on the device is left alone.
+  const stopped = await rce.stopStartedRuns({ timeoutMs: 30_000 });
+  console.log('stop', JSON.stringify(stopped));
+  if (stopped.failed.length) failed = true;
+  if (stopped.stopped.length) await rce.waitUntilShutdown(device.id);
+  console.log('done');
+}
+if (failed) process.exitCode = 1;

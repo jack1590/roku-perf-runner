@@ -1,0 +1,40 @@
+# Starts one billed RCE Run (at most 15 min, about $0.05) and always stops it. Manual only:
+# consumers such as a channel's release-candidate job call the library themselves.
+name: Live smoke (RCE)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One Run per Cloud Device at a time.
+concurrency:
+  group: live-${{ vars.RCE_DEVICE }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run live
+        env:
+          RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
+          RCE_DEV_PASSWORD: ${{ secrets.RCE_DEV_PASSWORD }}
+          RCE_DEVICE: ${{ vars.RCE_DEVICE }}
+          RCE_SNAPSHOT: ${{ vars.RCE_SNAPSHOT }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-smoke
+          path: out/
+          if-no-files-found: ignore

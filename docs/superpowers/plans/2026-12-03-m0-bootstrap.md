@@ -11,10 +11,11 @@ A proof of concept on 2026-12-03 set up the Cloud Device and its Snapshot:
 
 1. **`ecp.ts`:** `activeAppId(xml)` and `mediaState(xml)` read `query/active-app` and `query/media-player` answers. Tests: real answers, garbage, truncated XML, a huge input (bounded regex, no backtracking blow-up).
 2. **`flow.ts`:** `Flow` = `{ name, steps }`; a step is one of:
+   - `{ launch: id }`: ECP `launch/<id>` (POST);
    - `{ press: key, times?, gapMs? }`: ECP keypress, `times` 1..50;
    - `{ wait: ms }`;
    - `{ until: { activeApp } | { mediaState }, timeoutMs?, everyMs? }`: poll ECP until it matches, or fail with `timeout`.
-   `runFlow(device, flow, { now?, sleep? })` returns `{ name, ok, ms, steps: [{ index, ms, ok, error? }] }`, stopping at the first failed step. `Device` = `{ keypress(key), ecp(path) }`, which a roku-rce `RceInstance` satisfies. Tests use a fake device and a fake clock: key order, timeout, a probe that throws, validation of bad steps.
+   `runFlow(device, flow, { now?, sleep? })` returns `{ name, ok, ms, steps: [{ step, ms, error? }] }`, stopping at the first failed step. `Device` = `{ keypress(key), ecp(path, method?) }`, which a roku-rce `RceInstance` satisfies. Tests use a fake device and a fake clock: key order, timeout, a probe that throws, validation of bad steps.
 3. **`stats.ts`:** `median(xs)`; `compare(base, head, { thresholdPct, higherIsBetter? })` per metric name → `{ metric, base, head, deltaPct, verdict }`. Tests: odd/even counts, empty input (error), zero base, verdict boundaries.
 4. **CI:** `ci.yml` (changes filter, build, lint, test on ubuntu, CHANGELOG check).
 5. **Live smoke:** `scripts/live-smoke.mjs` and the manual `live.yml`:
@@ -22,7 +23,7 @@ A proof of concept on 2026-12-03 set up the Cloud Device and its Snapshot:
    - zip `test/fixtures/channel` with roku-perf's `withBsprof` manifest, install it;
    - flow: launch `dev`, `until activeApp dev`, press Down 3 times;
    - capture a 15 s profile (`captureBsprof`), check `endedBy: 'device'`;
-   - always stop the device and wait for `shutdown`, in `finally`.
+   - in `finally`, stop only the Run this client started (`stopStartedRuns`) and wait for `shutdown`; SIGINT/SIGTERM (a cancelled job) stops it too.
 
 ## Out of scope
 
