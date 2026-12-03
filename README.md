@@ -23,7 +23,7 @@ A flow is a name and a list of steps. Each step has exactly one action. Times ar
 | `{ launch: 'dev' }` | ECP `launch/<id>` (the sideloaded channel is `dev`; store channels use their numeric id). |
 | `{ press: 'Down', times?: 3, gapMs?: 250 }` | Presses a remote key `times` times (1 to 50), `gapMs` apart. `Lit_a` types one character. |
 | `{ wait: 1000 }` | Waits a fixed time in ms. |
-| `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. Fails with `timeout` after `timeoutMs`. |
+| `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. Fails with `timeout` after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
 
 ```js
 import { RceClient } from 'roku-rce';
@@ -35,6 +35,7 @@ const flow = validateFlow(JSON.parse(flowJson)); // throws bad_flow before anyth
 
 const result = await runFlow(rce.instance(device), flow);
 // { name, ok, ms, steps: [{ step, ms, error? }] }; stops at the first failed step
+// options: { callTimeoutMs } bounds each key press and launch (default 30000)
 ```
 
 `runFlow` takes any object with `keypress(key)` and `ecp(path, method)`, so a LAN device works with a small wrapper. Keys and channel ids are checked before anything is sent: a flow file can't reach other ECP paths.

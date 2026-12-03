@@ -44,6 +44,8 @@ const DEFAULT_GAP_MS = 250;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_EVERY_MS = 500;
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
+// A probe started just before the deadline still gets this long to answer, so `until` may overrun by up to 1 s.
+const MIN_PROBE_MS = 1_000;
 const MAX_TIMES = 50;
 // Node turns a delay above 2^31-1 ms into 1 ms, and a tiny poll gap floods a billed device.
 const MAX_MS = 600_000;
@@ -152,7 +154,7 @@ async function runStep(device: Device, step: Step, now: () => number, sleep: (ms
   const timedOut = () => new Error(`timeout after ${timeout} ms waiting for ${kind} ${want} (last: ${last})`);
   for (;;) {
     try {
-      const got = await within(probe(device, step.until), Math.max(deadline - now(), 1));
+      const got = await within(probe(device, step.until), Math.max(deadline - now(), MIN_PROBE_MS));
       if (got === want) return;
       last = got ?? 'none';
     } catch (e) {
@@ -169,6 +171,8 @@ async function runStep(device: Device, step: Step, now: () => number, sleep: (ms
 /** Runs the steps in order and stops at the first failing one. Device errors become the step's `error`. */
 export async function runFlow(device: Device, flow: Flow, opts: FlowOptions = {}): Promise<FlowResult> {
   validateFlow(flow);
+  const callMs = opts.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+  if (!isMs(callMs, 1)) throw new RunnerError('bad_input', `callTimeoutMs must be 1..${MAX_MS}`);
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const started = now();
@@ -176,7 +180,7 @@ export async function runFlow(device: Device, flow: Flow, opts: FlowOptions = {}
   for (const step of flow.steps) {
     const t = now();
     try {
-      await runStep(device, step, now, sleep, opts.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS);
+      await runStep(device, step, now, sleep, callMs);
       steps.push({ step, ms: now() - t });
     } catch (e) {
       steps.push({ step, ms: now() - t, error: (e as Error).message });

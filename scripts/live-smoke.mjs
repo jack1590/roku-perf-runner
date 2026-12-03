@@ -56,6 +56,8 @@ async function stopOwnRuns(timeoutMs, attempts) {
     } catch (e) {
       console.error('stop', e);
     }
+    // A short network blip should not use up every attempt.
+    if (attempt < attempts) await new Promise((r) => setTimeout(r, 5000));
   }
   console.error(billingWarning);
   return false;

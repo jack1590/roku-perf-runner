@@ -134,3 +134,21 @@ test('a key press or launch that never answers fails its step at callTimeoutMs',
     assert.match(r.steps[0].error ?? '', /no answer from the device in 100 ms/);
   }
 });
+
+test('runFlow refuses a bad callTimeoutMs', async () => {
+  const f = fake();
+  for (const callTimeoutMs of [0, -1, NaN, 600_001]) {
+    await assert.rejects(runFlow(f.device, { name: 'x', steps: [] }, { ...f.opts, callTimeoutMs }), { code: 'bad_input' });
+  }
+});
+
+test('the last probe before the deadline still gets time to answer', async () => {
+  let t = 0;
+  const device: Device = {
+    keypress: async () => {},
+    // Answers after 50 ms of real time, once the fake clock reaches 990 ms (10 ms before the deadline).
+    ecp: () => new Promise((r) => setTimeout(() => r(t >= 990 ? '<app id="dev">X</app>' : '<app>Roku</app>'), 50)),
+  };
+  const r = await runFlow(device, { name: 'x', steps: [{ until: { activeApp: 'dev' }, timeoutMs: 1000, everyMs: 990 }] }, { now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.equal(r.ok, true, r.steps[0].error);
+});

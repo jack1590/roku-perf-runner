@@ -22,10 +22,18 @@ export interface CompareOptions {
 }
 
 export function median(xs: number[]): number {
-  if (xs.length === 0 || !xs.every(Number.isFinite)) throw new RunnerError('bad_input', 'median needs finite numbers');
+  if (!Array.isArray(xs) || xs.length === 0 || !xs.every(Number.isFinite)) throw new RunnerError('bad_input', 'median needs finite numbers');
   const s = [...xs].sort((a, b) => a - b);
   const mid = s.length >> 1;
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+function medianOf(samples: Samples, metric: string, side: string): number {
+  try {
+    return median(samples[metric]);
+  } catch {
+    throw new RunnerError('bad_input', `${metric} (${side}): samples must be a non-empty array of finite numbers`);
+  }
 }
 
 /** Compares the medians of two builds. Metrics only one side has are listed in `missing`. */
@@ -41,8 +49,8 @@ export function compare(base: Samples, head: Samples, opts: CompareOptions): { r
       missing.push(metric);
       continue;
     }
-    const b = median(base[metric]);
-    const h = median(head[metric]);
+    const b = medianOf(base, metric, 'base');
+    const h = medianOf(head, metric, 'head');
     const deltaPct = b === 0 ? (h === 0 ? 0 : h > 0 ? Infinity : -Infinity) : ((h - b) * 100) / Math.abs(b);
     const improved = higher.has(metric) ? deltaPct > 0 : deltaPct < 0;
     // The slack absorbs float rounding: 1.2 -> 1.26 computes as 5.000000000000004 %.

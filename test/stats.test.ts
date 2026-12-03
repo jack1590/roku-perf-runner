@@ -55,3 +55,9 @@ test('compare ignores inherited names and keeps decimal thresholds exact', () =>
   assert.deepEqual(missing, ['constructor']);
   assert.deepEqual(rows.map((r) => r.verdict), ['same', 'same']); // both exactly +5 %
 });
+
+test('bad samples give bad_input naming the metric and the side', () => {
+  for (const xs of [null, 5, 'x', {}]) assert.throws(() => median(xs as unknown as number[]), { code: 'bad_input' });
+  assert.throws(() => compare({ fps: [60] }, { fps: [] }, { thresholdPct: 5 }), { code: 'bad_input', message: /fps.*head/ });
+  assert.throws(() => compare({ fps: null as unknown as number[] }, { fps: [1] }, { thresholdPct: 5 }), { code: 'bad_input', message: /fps.*base/ });
+});
