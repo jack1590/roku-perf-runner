@@ -17,6 +17,7 @@ src/
   flow.ts         Flow and Step types, runFlow() over a Device (keys, waits, ECP probes)
   ecp.ts          tiny readers for ECP XML answers (active app, media player state)
   stats.ts        median() and compare(): per-metric verdicts
+  errors.ts       RunnerError (bad_flow, bad_input)
 test/             node:test suites; fixtures/channel is a minimal dev channel for live runs
 scripts/          live-smoke.mjs: starts one RCE Run, runs a flow, captures, always stops
 docs/             ROADMAP.md, superpowers/plans/
@@ -52,7 +53,7 @@ npm ci
 npm run build          # tsc -> dist/
 npm test               # tsc -p tsconfig.test.json, then node --test
 npm run lint           # type check of src and tests (no formatter, like roku-perf)
-npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Needs RCE_TOKEN, RCE_DEV_PASSWORD
+npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Needs RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT
 ```
 
 ## Rules

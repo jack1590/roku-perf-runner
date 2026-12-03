@@ -23,7 +23,7 @@ A flow is a name and a list of steps. Each step has exactly one action. Times ar
 | `{ launch: 'dev' }` | ECP `launch/<id>` (the sideloaded channel is `dev`; store channels use their numeric id). |
 | `{ press: 'Down', times?: 3, gapMs?: 250 }` | Presses a remote key `times` times (1 to 50), `gapMs` apart. `Lit_a` types one character. |
 | `{ wait: 1000 }` | Waits a fixed time in ms. |
-| `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. Fails with `timeout` after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
+| `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. The step fails (its `error` starts with `timeout after`) after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
 
 ```js
 import { RceClient } from 'roku-rce';

@@ -14,8 +14,8 @@ A proof of concept on 2026-12-03 set up the Cloud Device and its Snapshot:
    - `{ launch: id }`: ECP `launch/<id>` (POST);
    - `{ press: key, times?, gapMs? }`: ECP keypress, `times` 1..50;
    - `{ wait: ms }`;
-   - `{ until: { activeApp } | { mediaState }, timeoutMs?, everyMs? }`: poll ECP until it matches, or fail with `timeout`.
-   `runFlow(device, flow, { now?, sleep? })` returns `{ name, ok, ms, steps: [{ step, ms, error? }] }`, stopping at the first failed step. `Device` = `{ keypress(key), ecp(path, method?) }`, which a roku-rce `RceInstance` satisfies. Tests use a fake device and a fake clock: key order, timeout, a probe that throws, validation of bad steps.
+   - `{ until: { activeApp } | { mediaState }, timeoutMs?, everyMs? }`: poll ECP until it matches; the step fails with a `timeout after …` message.
+   `validateFlow(x)` checks a flow from JSON (limited keys, ids and delays; `bad_flow`). `runFlow(device, flow, { now?, sleep?, callTimeoutMs? })` returns `{ name, ok, ms, steps: [{ step, ms, error? }] }`, stopping at the first failed step. `Device` = `{ keypress(key), ecp(path, method?) }`, which a roku-rce `RceInstance` satisfies. Tests use a fake device and a fake clock: key order, timeout, a probe that throws or never answers, a key press that never answers, validation of bad steps.
 3. **`stats.ts`:** `median(xs)`; `compare(base, head, { thresholdPct, higherIsBetter? })` per metric name → `{ metric, base, head, deltaPct, verdict }`. Tests: odd/even counts, empty input (error), zero base, verdict boundaries.
 4. **CI:** `ci.yml` (changes filter, build, lint, test on ubuntu, CHANGELOG check).
 5. **Live smoke:** `scripts/live-smoke.mjs` and the manual `live.yml`:
