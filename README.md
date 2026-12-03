@@ -4,19 +4,19 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.x, M0. Flows and `compare` work; collecting metrics from captures and comparing two builds in one call come in M1 (see `docs/ROADMAP.md`).
+Status: 0.1.0 (M0). Flows and `compare` work; collecting metrics from captures and comparing two builds in one call come in M1 (see `docs/ROADMAP.md`).
 
 ## Install
 
 ```sh
-npm install roku-perf-runner
+npm install roku-perf-runner roku-rce
 ```
 
-Node 22 or later.
+Node 22 or later. The example below drives an RCE Cloud Device with [roku-rce](https://www.npmjs.com/package/roku-rce); any object with `keypress` and `ecp` works as the device.
 
 ## Flows
 
-A flow is a name and a list of up to 200 steps. Each step has exactly one action. Times are in ms, at most 600 000 (10 min); `everyMs` is at least 100.
+A flow is a name and a list of 1 to 200 steps. Each step has exactly one action. Times are in ms, at most 600 000 (10 min); `everyMs` is at least 100.
 
 | Step | What it does |
 | --- | --- |

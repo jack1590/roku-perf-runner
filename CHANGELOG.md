@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 - `runFlow`: runs a flow (channel launch, ECP keys, fixed waits, waits until the active app or the media player state matches) on any `Device`, such as a roku-rce `RceInstance`, and times each step. `callTimeoutMs` bounds each key press and launch.
 - `validateFlow`: checks a flow read from JSON before anything is sent. Keys, channel ids and delays are limited, so a flow file can't reach other ECP paths or poll without a gap.

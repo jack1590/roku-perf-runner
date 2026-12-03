@@ -110,7 +110,7 @@ function checkStep(s: unknown, i: number): void {
 export function validateFlow(x: unknown): Flow {
   if (!isObject(x)) throw new RunnerError('bad_flow', 'flow is not an object');
   if (!(typeof x.name === 'string' && x.name.length > 0 && x.name.length <= 64)) throw new RunnerError('bad_flow', 'flow needs a name');
-  if (!Array.isArray(x.steps) || x.steps.length > MAX_STEPS) throw new RunnerError('bad_flow', `steps must be an array of at most ${MAX_STEPS}`);
+  if (!Array.isArray(x.steps) || x.steps.length === 0 || x.steps.length > MAX_STEPS) throw new RunnerError('bad_flow', `steps must be an array of 1..${MAX_STEPS} steps`);
   x.steps.forEach(checkStep);
   return x as unknown as Flow;
 }
