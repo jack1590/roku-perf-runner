@@ -59,7 +59,7 @@ npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Nee
 
 - **Untrusted input:** ECP XML answers, Resource Monitor session files, `.bsprof` files, flow files a caller passes, and RCE API answers. Readers never throw on garbage and never loop on a count the input claims; each new reader gets a test with garbage, truncated input and inflated counts.
 - **RCE token:** only roku-rce and roku-perf send it, after their `assertTokenUrl` checks. Never put it on a command line, in a log, an artifact or an error message.
-- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual (`workflow_dispatch`) only. Ask the owner before anything that starts more Runs.
+- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual only: `workflow_dispatch`, or the owner adding the `run-live` label to a same-repo PR (each labeling starts one Run). Ask the owner before anything that starts more Runs.
 - **No exhaustion payloads:** never write or quote CPU- or memory-exhaustion inputs. Use work counters on small N.
 - **Downloaded artifacts are untrusted:** each goes in its own empty directory and is never executed. Python that reads them runs with `-I`.
 - **Dependencies:** check the stdlib and the existing dependencies first. A new one needs a reason in the PR.
@@ -79,6 +79,6 @@ npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Nee
 
 - **Line endings:** `.gitattributes` forces LF on text files.
 - **CI:** GitHub Actions runs build, test and lint on ubuntu, plus a CHANGELOG version check on PRs. Docs-only PRs skip the test jobs.
-- **Live smoke:** `.github/workflows/live.yml`, manual only. It needs the repository secrets `RCE_TOKEN` and `RCE_DEV_PASSWORD`, and the variables `RCE_DEVICE` (device name or id) and `RCE_SNAPSHOT` (Snapshot name: Network access Permissive, dev mode on).
+- **Live smoke:** `.github/workflows/live.yml`, manual only (Actions tab, or the `run-live` PR label). It needs the repository secrets `RCE_TOKEN` and `RCE_DEV_PASSWORD`, and the variables `RCE_DEVICE` (device name or id) and `RCE_SNAPSHOT` (Snapshot name: Network access Permissive, dev mode on).
 - **No self-hosted runners:** the owner chose hosted runners only.
 - **Costs:** Windows and macOS hosted minutes bill at a multiple of Linux, and RCE Runs bill per minute. Ask the owner before anything that spends money.

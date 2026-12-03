@@ -95,7 +95,7 @@ test('literal keys and numeric channel ids are allowed', () => {
 // Compile-time check: a roku-rce instance can be passed as the device.
 export const rceFits = (i: RceInstance): Device => i;
 
-test('validateFlow caps times so Node never turns a huge delay into 1 ms', () => {
+test('validateFlow caps delays so Node never turns a huge delay into 1 ms', () => {
   for (const step of [
     { wait: 1e15 },
     { press: 'Down', times: 2, gapMs: 600_001 },
@@ -112,4 +112,13 @@ test('validateFlow refuses inherited property names as actions or probes', () =>
   for (const step of [{ constructor: 1 }, { toString: 1 }, JSON.parse('{"__proto__":1}'), { until: { constructor: 'x' } }]) {
     assert.throws(() => validateFlow({ name: 'x', steps: [step] }), { code: 'bad_flow' }, JSON.stringify(step));
   }
+});
+
+test('until fails at its timeout even when a probe never answers', async () => {
+  const device: Device = { keypress: async () => {}, ecp: () => new Promise<string>(() => {}) };
+  const started = Date.now();
+  const r = await runFlow(device, { name: 'hang', steps: [{ until: { activeApp: 'dev' }, timeoutMs: 200 }] });
+  assert.equal(r.ok, false);
+  assert.match(r.steps[0].error ?? '', /timeout.*activeApp dev/);
+  assert.ok(Date.now() - started < 2_000, 'the hanging probe held the step');
 });

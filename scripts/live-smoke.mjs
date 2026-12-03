@@ -46,12 +46,16 @@ const billingWarning = `::error::A Run may still be billing on Cloud Device ${de
  * Stops the Runs this client started, retrying while a stop fails, and returns false if one may
  * still be billing. A Run someone else started on the device is never touched.
  */
-async function stopOwnRuns(timeoutMs) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const r = await rce.stopStartedRuns({ timeoutMs });
-    console.log('stop', JSON.stringify(r));
-    if (r.stopped.length) await rce.waitUntilShutdown(device.id).catch((e) => console.error('shutdown wait', e.message));
-    if (!r.failed.length) return true;
+async function stopOwnRuns(timeoutMs, attempts) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const r = await rce.stopStartedRuns({ timeoutMs });
+      console.log('stop', JSON.stringify(r));
+      if (r.stopped.length) await rce.waitUntilShutdown(device.id).catch((e) => console.error('shutdown wait', e.message));
+      if (!r.failed.length) return true;
+    } catch (e) {
+      console.error('stop', e);
+    }
   }
   console.error(billingWarning);
   return false;
@@ -64,9 +68,7 @@ for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
     if (stopping) return;
     stopping = true;
     console.error(`${sig}: stopping the Run`);
-    const r = await rce.stopStartedRuns({ timeoutMs: 7000 });
-    console.error('stop', JSON.stringify(r));
-    if (r.failed.length) console.error(billingWarning);
+    await stopOwnRuns(7000, 1);
     process.exit(code);
   });
 }
@@ -100,7 +102,7 @@ try {
   failed = true;
 } finally {
   // After a signal its handler does the stop and exits.
-  if (!stopping && !(await stopOwnRuns(30_000))) failed = true;
+  if (!stopping && !(await stopOwnRuns(30_000, 3))) failed = true;
   console.log('done');
 }
 if (failed) process.exitCode = 1;

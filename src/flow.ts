@@ -110,6 +110,19 @@ async function probe(device: Device, p: Probe): Promise<string | undefined> {
   return mediaState(await device.ecp('query/media-player'));
 }
 
+const LATE = new Error('late');
+
+/** Settles like `p`, or rejects with `LATE` once `ms` of real time pass. A device call may never answer. */
+async function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(LATE), ms); });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runStep(device: Device, step: Step, now: () => number, sleep: (ms: number) => Promise<void>): Promise<void> {
   if ('launch' in step) return void (await device.ecp(`launch/${step.launch}`, 'POST'));
   if ('wait' in step) return sleep(step.wait);
@@ -124,18 +137,20 @@ async function runStep(device: Device, step: Step, now: () => number, sleep: (ms
   const [kind, want] = Object.entries(step.until)[0] as [string, string];
   const timeout = step.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = now() + timeout;
+  let last = 'none';
+  const timedOut = () => new Error(`timeout after ${timeout} ms waiting for ${kind} ${want} (last: ${last})`);
   for (;;) {
-    let last: string;
     try {
-      const got = await probe(device, step.until);
+      const got = await within(probe(device, step.until), Math.max(deadline - now(), 1));
       if (got === want) return;
       last = got ?? 'none';
     } catch (e) {
+      if (e === LATE) throw timedOut();
       // The device may still be starting: a failed probe is retried like a wrong answer.
       last = `error ${(e as Error).message}`;
     }
     const left = deadline - now();
-    if (left <= 0) throw new Error(`timeout after ${timeout} ms waiting for ${kind} ${want} (last: ${last})`);
+    if (left <= 0) throw timedOut();
     await sleep(Math.min(step.everyMs ?? DEFAULT_EVERY_MS, left));
   }
 }
