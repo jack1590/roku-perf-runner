@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { RceInstance } from 'roku-rce';
 import { runFlow, validateFlow, type Device, type Flow } from '../src/flow.js';
 
 /** A fake device and clock: time moves only when the flow sleeps. */
@@ -90,3 +91,6 @@ test('validateFlow refuses bad steps before anything is sent', async () => {
 test('literal keys and numeric channel ids are allowed', () => {
   assert.doesNotThrow(() => validateFlow({ name: 'search', steps: [{ launch: '12345' }, { press: 'Lit_a' }, { press: 'InstantReplay' }] }));
 });
+
+// Compile-time check: a roku-rce instance can be passed as the device.
+export const rceFits = (i: RceInstance): Device => i;

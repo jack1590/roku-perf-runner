@@ -1,0 +1,52 @@
+import { RunnerError } from './errors.js';
+
+/** Samples per metric, for example `{ launch_ms: [1000, 1100] }`. */
+export type Samples = Record<string, number[]>;
+
+export type Verdict = 'better' | 'worse' | 'same';
+
+export interface Row {
+  metric: string;
+  base: number;
+  head: number;
+  deltaPct: number;
+  verdict: Verdict;
+}
+
+export interface CompareOptions {
+  /** A change of at most this many percent counts as `same`. */
+  thresholdPct: number;
+  /** Metrics where a bigger number is better (fps). Every other metric: smaller is better. */
+  higherIsBetter?: string[];
+}
+
+export function median(xs: number[]): number {
+  if (xs.length === 0 || !xs.every(Number.isFinite)) throw new RunnerError('bad_input', 'median needs finite numbers');
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/** Compares the medians of two builds. Metrics only one side has are listed in `missing`. */
+export function compare(base: Samples, head: Samples, opts: CompareOptions): { rows: Row[]; missing: string[] } {
+  const { thresholdPct } = opts;
+  if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
+  const higher = new Set(opts.higherIsBetter ?? []);
+  const names = [...new Set([...Object.keys(base), ...Object.keys(head)])].sort();
+  const rows: Row[] = [];
+  const missing: string[] = [];
+  for (const metric of names) {
+    if (!(metric in base && metric in head)) {
+      missing.push(metric);
+      continue;
+    }
+    const b = median(base[metric]);
+    const h = median(head[metric]);
+    // Multiply first so exact thresholds stay exact (5 %, not 5.000000000000001 %).
+    const deltaPct = b === 0 ? (h === 0 ? 0 : h > 0 ? Infinity : -Infinity) : ((h - b) * 100) / Math.abs(b);
+    const improved = higher.has(metric) ? deltaPct > 0 : deltaPct < 0;
+    const verdict: Verdict = Math.abs(deltaPct) <= thresholdPct ? 'same' : improved ? 'better' : 'worse';
+    rows.push({ metric, base: b, head: h, deltaPct, verdict });
+  }
+  return { rows, missing };
+}
