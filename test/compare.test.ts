@@ -574,3 +574,22 @@ test('compareBuilds: a warm-up that never shows a scene throws scene_timeout wit
   opts.device = fakeDevice(1_000_000).device;
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last: 0 root nodes, active app: dev/.test(e.message));
 });
+
+test('compareBuilds: a scene_timeout comes even when the active-app query hangs; a slow warm-up stops before the deadline', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 200, now: Date.now });
+  const dev = fakeDevice(1_000_000).device;
+  // The active-app query hangs once the scene wait has begun (the launch step still gets its answer).
+  let polled = false;
+  opts.device = {
+    ...dev,
+    ecp: (p: string, m?: 'GET' | 'POST') => {
+      if (p === 'query/sgnodes/roots') polled = true;
+      return p === 'query/active-app' && polled ? new Promise<string>(() => {}) : dev.ecp(p, m);
+    },
+  };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /active app: none/.test(e.message));
+
+  const late = options({ repeats: 1, warmUpMs: 1000, now: Date.now });
+  late.opts.deadlineMs = Date.now() + 60_000; // the warm-up fits; a whole build and repeat (minutes) doesn't
+  await assert.rejects(compareBuilds(late.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /warm-up/.test(e.message));
+});

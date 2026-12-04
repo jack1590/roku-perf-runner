@@ -260,22 +260,25 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
+  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything.
+  const probe = async (path: string) => {
+    let timer: NodeJS.Timeout | undefined;
+    const answer = await Promise.race([
+      o.device.ecp(path).catch(() => ''),
+      new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
+    ]);
+    clearTimeout(timer);
+    return answer;
+  };
   const waitForScene = async (timeoutMs = sceneTimeoutMs) => {
     const started = Date.now();
     let last = 'no answer';
     for (;;) {
-      // A device whose ECP call hangs must not stall the wait past its timeout.
-      let timer: NodeJS.Timeout | undefined;
-      const answer = await Promise.race([
-        o.device.ecp('query/sgnodes/roots').catch(() => ''),
-        new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
-      ]);
-      clearTimeout(timer);
-      const roots = sceneRootCount(answer);
+      const roots = sceneRootCount(await probe('query/sgnodes/roots'));
       if (roots !== undefined && roots > 0) return Date.now() - started;
       last = roots === undefined ? 'no answer' : `${roots} root nodes`;
       if (Date.now() - started > timeoutMs) {
-        const app = activeAppId(await o.device.ecp('query/active-app').catch(() => '')) ?? 'none';
+        const app = activeAppId(await probe('query/active-app')) ?? 'none';
         throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app})`);
       }
       await sleep(250);
@@ -366,6 +369,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     await run(launch);
     const tookMs = await waitForScene(warmUpMs);
     log('warm-up', { seconds: Math.round(tookMs / 1000) });
+    // A slow warm-up must not leave the first repeat too little time: it would only end cut off.
+    if (o.deadlineMs !== undefined && now() + fullTryMs > o.deadlineMs) {
+      throw new RunnerError('out_of_time', `the warm-up took ${Math.round(tookMs / 1000)} s and a whole build and repeat no longer fits before the deadline`);
+    }
   }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
