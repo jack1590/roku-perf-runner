@@ -211,3 +211,19 @@ test('runOnRce exits with errorExitCode after a stray error', async () => {
   });
   assert.deepEqual(proc.exits, [2]);
 });
+
+test('runOnRce lets a stop under way finish when a signal lands, then exits with the signal code', async () => {
+  const { calls, client } = fakeClient();
+  const { opts, proc, lines } = options({ client: client as never });
+  const stop = client.stopStartedRuns;
+  client.stopStartedRuns = async () => {
+    proc.emit('SIGTERM');
+    await sleep(10);
+    return stop();
+  };
+  const r = await runOnRce(opts, async () => true);
+  assert.equal(r.stopped, true);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+  assert.deepEqual(proc.exits, [143]);
+  assert.ok(lines.some((l) => /SIGTERM during the stop/.test(l)));
+});
