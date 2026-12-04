@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.1.0 (M0). Flows and `compare` work; collecting metrics from captures and comparing two builds in one call come in M1 (see `docs/ROADMAP.md`).
+Status: 0.1.x (M0), M1 in progress. Flows, `compare` and profiler metrics work. Resource Monitor metrics and comparing two builds in one call come next in M1 (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -41,6 +41,18 @@ const result = await runFlow(rce.instance(device), flow);
 `runFlow` takes any object with `keypress(key)` and `ecp(path, method)`, so a LAN device works with a small wrapper. Keys and channel ids are checked before anything is sent: a flow file can't reach other ECP paths.
 
 The `until` probes use two exported readers you can call on any ECP answer: `activeAppId(xml)` (the app id from `query/active-app`, `undefined` on the Home screen) and `mediaState(xml)` (the `state` from `query/media-player`: `play`, `pause`, `buffer`, `close`, …). Both return `undefined` for garbage.
+
+## Metrics from a profile
+
+```js
+import { readFileSync } from 'node:fs';
+import { bsprofMetrics } from 'roku-perf-runner';
+
+bsprofMetrics(readFileSync('out/smoke.bsprof'));
+// { bsprof_cpu_us: 70924, bsprof_calls: 6, bsprof_alloc_bytes: 148448, bsprof_alloc_count: 1432, bsprof_retained_bytes: 110208 }
+```
+
+The totals of a `.bsprof` from roku-perf's `captureBsprof`: CPU time in µs, calls, and memory. A file that is not a complete profile gives `{}`: it was cut short, never closed by the device, or has parse errors. `compare` then lists its metrics as `missing`. To compare builds, collect one `bsprofMetrics` result per repeat into arrays per metric.
 
 ## Compare
 
