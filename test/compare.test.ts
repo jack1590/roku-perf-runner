@@ -1,12 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { channelVariants, compareBuilds, type CompareBuildsOptions } from '../src/compare.js';
 import { rrmMetrics, rrmPanelCounts } from '../src/metrics.js';
 import { RunnerError } from '../src/errors.js';
+
+function hasZipCli() {
+  try {
+    execFileSync('zip', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const fixture = (f: string) => new URL(`../../test/fixtures/${f}`, import.meta.url);
 const BSPROF = fixture('smoke.bsprof');
@@ -356,4 +367,99 @@ test('compareBuilds reports texture without a verdict by default; reportOnly {} 
   const gated = await withTexture({});
   assert.equal(gated.report.ok, false);
   assert.equal(gated.report.rows.find((r) => r.metric === 'rrm_texture_bytes_peak')?.verdict, 'worse');
+});
+
+// A stored zip with every entry pointing at one payload, built by hand (fflate won't write one).
+function sharedPayloadZip(names: string[], payload: Buffer, claimSize: number) {
+  const parts: Buffer[] = [];
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  const crc = zlib.crc32(payload);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(payload.length, 18);
+  local.writeUInt32LE(payload.length, 22);
+  const first = Buffer.from(names[0]);
+  local.writeUInt16LE(first.length, 26);
+  parts.push(local, first, payload);
+  const cd: Buffer[] = [];
+  for (const n of names) {
+    const name = Buffer.from(n);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt32LE(crc, 16);
+    c.writeUInt32LE(payload.length, 20);
+    c.writeUInt32LE(claimSize, 24);
+    c.writeUInt16LE(name.length, 28);
+    c.writeUInt32LE(0, 42); // every entry points at the first local header
+    cd.push(c, name);
+  }
+  const cdBuf = Buffer.concat(cd);
+  const head = Buffer.concat(parts);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(names.length, 8);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(cdBuf.length, 12);
+  end.writeUInt32LE(head.length, 16);
+  return Buffer.concat([head, cdBuf, end]);
+}
+
+test('channelVariants counts stored entries by their real size, caps the entry count, and keeps defaults for a partial limits', () => {
+  const shared = sharedPayloadZip(['manifest', 'a', 'b'], Buffer.from('title=x\n'.padEnd(400, '#')), 0);
+  assert.throws(() => channelVariants(shared, { unzippedBytes: 1000 }), (e) => e instanceof RunnerError && /unzips to more/.test(e.message));
+  const many = Buffer.from(zipSync(Object.fromEntries([['manifest', strToU8('title=x\n')], ...Array.from({ length: 20 }, (_, i) => [`f${i}`, strToU8('x')])])));
+  assert.throws(() => channelVariants(many, { entries: 10 }), (e) => e instanceof RunnerError && /entries/.test(e.message));
+  // A partial limits keeps the other caps: zipBytes alone must not turn the unzipped cap off.
+  const big = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'big.bin': new Uint8Array(2000) }));
+  assert.throws(() => channelVariants(big, { zipBytes: 1_000_000, unzippedBytes: 1000 }), /unzips to more/);
+  assert.doesNotThrow(() => channelVariants(big, { zipBytes: 1_000_000 }));
+});
+
+test('channelVariants refuses an entry whose content does not match its header', () => {
+  const z = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'a.bin': new Uint8Array(1000).fill(7) }));
+  // Lower the uncompressed size of a.bin in both headers: fflate would hand back a truncated file.
+  const lie = Buffer.from(z);
+  for (let i = 0; i < lie.length - 4; i++) {
+    const sig = lie.readUInt32LE(i);
+    if (sig === 0x04034b50 && lie.toString('latin1', i + 30, i + 30 + lie.readUInt16LE(i + 26)) === 'a.bin') lie.writeUInt32LE(10, i + 22);
+    if (sig === 0x02014b50 && lie.toString('latin1', i + 46, i + 46 + lie.readUInt16LE(i + 28)) === 'a.bin') lie.writeUInt32LE(10, i + 24);
+  }
+  assert.throws(() => channelVariants(lie), (e) => e instanceof RunnerError && /does not match its header/.test(e.message));
+});
+
+test('channelVariants keeps manifest bytes that are not UTF-8', () => {
+  const manifest = Buffer.from('title=Ni\xf1o\nbsprof_enable=0\n', 'latin1');
+  const v = channelVariants(Buffer.from(zipSync({ manifest: new Uint8Array(manifest) })));
+  const plain = Buffer.from(unzipSync(new Uint8Array(v.plain)).manifest);
+  assert.equal(plain.toString('hex'), Buffer.from('title=Ni\xf1o\n', 'latin1').toString('hex'));
+});
+
+test('compareBuilds: a retry is refused when a full build and repeat would not fit before the deadline', async () => {
+  // The first try stalls fast; a full try needs profileSeconds + rrmSeconds + the flush wait + the scene timeout.
+  const { opts } = options({ repeats: 1, now: Date.now, sceneTimeoutMs: 200, profileSeconds: 30, rrmSeconds: 20 });
+  opts.device = fakeDevice(1_000_000).device;
+  opts.deadlineMs = Date.now() + 60_000; // far more than the stall, far less than a full try
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
+});
+
+test('channelVariants accepts zips from the zip CLI with non-ASCII names, zip64 and stored entries', { skip: !hasZipCli() }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-zip-'));
+  writeFileSync(path.join(dir, 'manifest'), 'title=x\n');
+  mkdirSync(path.join(dir, 'images'));
+  writeFileSync(path.join(dir, 'images', 'caf\u00e9.png'), 'png');
+  for (const flags of [['-qr'], ['-qr0'], ['-qrfz']]) {
+    const out = path.join(dir, `c${flags.join('')}.zip`);
+    execFileSync('zip', [...flags, out, 'manifest', 'images'], { cwd: dir });
+    assert.doesNotThrow(() => channelVariants(readFileSync(out)), flags.join(' '));
+  }
+});
+
+test('channelVariants strips a bsprof_ line right behind a UTF-8 BOM and keeps the BOM', () => {
+  const v = channelVariants(Buffer.from(zipSync({ manifest: new Uint8Array(Buffer.from('\ufeffbsprof_enable=0\ntitle=x\n', 'utf8')) })));
+  const plain = Buffer.from(unzipSync(new Uint8Array(v.plain)).manifest);
+  assert.equal(plain.toString('utf8'), '\ufefftitle=x\n');
+  assert.equal(strFromU8(unzipSync(new Uint8Array(v.profile)).manifest).match(/bsprof_enable=/g)?.length, 1);
 });

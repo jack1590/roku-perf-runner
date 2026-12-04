@@ -69,6 +69,20 @@ export async function runOnRce({ maxRuntimeS }, body) {
     });
   }
 
+  // A throw nothing awaits (a timer, a stray promise) would end the process without the stop below.
+  for (const event of ['uncaughtException', 'unhandledRejection']) {
+    process.on(event, async (e) => {
+      console.error(event, e);
+      process.exitCode = 1; // also when a stop is already under way: the error must fail the job
+      if (stopping) return;
+      stopping = true;
+      // No CI deadline here (unlike a signal): wait for a start in flight, or its Run would bill unseen.
+      await starting?.catch(() => {});
+      await stopOwnRuns(30_000, 3);
+      process.exit(1);
+    });
+  }
+
   let failed = false;
   try {
     const startedAtMs = Date.now();

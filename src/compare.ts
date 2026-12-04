@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import zlib from 'node:zlib';
+import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
 import { sceneRootCount } from './ecp.js';
 import { RunnerError } from './errors.js';
@@ -12,6 +13,7 @@ const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 // Roku caps a sideloaded channel far below these; anything bigger is not a channel.
 const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
+const MAX_ENTRIES = 10_000;
 const SCENE_POLL_MS = 5_000;
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
@@ -79,20 +81,66 @@ export interface RepeatRecord {
   panelCounts: Record<string, number>;
 }
 
+export interface ZipLimits {
+  /** Default 64 MiB. */
+  zipBytes?: number;
+  /** All entries, unzipped. Default 256 MiB. */
+  unzippedBytes?: number;
+  /** Default 10000. */
+  entries?: number;
+}
+
+/** CRC-32 of each entry, by name, from the zip's central directory; `undefined` if it can't be read. */
+function centralCrcs(zip: Buffer): Map<string, number> | undefined {
+  const min = Math.max(0, zip.length - 65_557);
+  let end = -1;
+  for (let i = zip.length - 22; i >= min; i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return undefined;
+  let count = zip.readUInt16LE(end + 8);
+  let at = zip.readUInt32LE(end + 16);
+  // zip64 (`zip -fz`): the real count and offset are in the zip64 end record its locator points at.
+  if ((count === 0xffff || at === 0xffffffff) && end >= 20 && zip.readUInt32LE(end - 20) === 0x07064b50) {
+    const z64 = Number(zip.readBigUInt64LE(end - 12));
+    if (z64 + 56 > zip.length || zip.readUInt32LE(z64) !== 0x06064b50) return undefined;
+    count = Number(zip.readBigUInt64LE(z64 + 24));
+    at = Number(zip.readBigUInt64LE(z64 + 48));
+  }
+  const crcs = new Map<string, number>();
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) return undefined;
+    const nameLen = zip.readUInt16LE(at + 28);
+    // Names are UTF-8 only with flag bit 11 set (Info-ZIP on Unix leaves it off), as fflate reads them.
+    const name = zip.toString(zip.readUInt16LE(at + 8) & 0x800 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLen);
+    crcs.set(name, zip.readUInt32LE(at + 16));
+    at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  return crcs;
+}
+
 /**
  * The two installs of one channel zip: `profile` with roku-perf's profiler keys, `plain` with every
- * `bsprof_*` line removed. `limits` caps the zip and its unzipped size (defaults 64 MiB and 256 MiB).
+ * `bsprof_*` line removed. `limits` caps the zip, its unzipped size and its entry count; a field left
+ * out keeps its default. An entry whose content does not match its header's CRC-32 is refused.
  */
-export function channelVariants(zip: Buffer, limits = { zipBytes: MAX_ZIP_BYTES, unzippedBytes: MAX_UNZIPPED_BYTES }): { profile: Buffer; plain: Buffer } {
-  if (!Buffer.isBuffer(zip) || zip.length > limits.zipBytes) throw new RunnerError('bad_input', `the channel must be a zip of at most ${limits.zipBytes} bytes`);
+export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile: Buffer; plain: Buffer } {
+  const { zipBytes = MAX_ZIP_BYTES, unzippedBytes = MAX_UNZIPPED_BYTES, entries = MAX_ENTRIES } = limits;
+  if (!Buffer.isBuffer(zip) || zip.length > zipBytes) throw new RunnerError('bad_input', `the channel must be a zip of at most ${zipBytes} bytes`);
   let files: Record<string, Uint8Array>;
   let total = 0;
+  let count = 0;
   try {
-    // The sizes in the headers are checked before anything is inflated; fflate fails on a size that lies.
+    // Checked before anything is inflated. A stored entry is copied by its compressed size, so each
+    // entry counts the larger of its two sizes.
     files = unzipSync(new Uint8Array(zip), {
       filter: (f) => {
-        total += f.originalSize;
-        if (total > limits.unzippedBytes) throw new RunnerError('bad_input', `the channel unzips to more than ${limits.unzippedBytes} bytes`);
+        if (++count > entries) throw new RunnerError('bad_input', `the channel has more than ${entries} entries`);
+        total += Math.max(f.size, f.originalSize);
+        if (total > unzippedBytes) throw new RunnerError('bad_input', `the channel unzips to more than ${unzippedBytes} bytes`);
         return true;
       },
     });
@@ -100,10 +148,20 @@ export function channelVariants(zip: Buffer, limits = { zipBytes: MAX_ZIP_BYTES,
     if (e instanceof RunnerError) throw e;
     throw new RunnerError('bad_input', 'the channel is not a zip');
   }
+  // fflate trusts the sizes in the headers and cuts an entry to them: a CRC that doesn't match catches it.
+  const crcs = centralCrcs(zip);
+  if (!crcs) throw new RunnerError('bad_input', 'the channel is not a zip');
+  for (const [name, data] of Object.entries(files)) {
+    if (crcs.get(name) !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${JSON.stringify(name.slice(0, 64))} does not match its header`);
+  }
   if (!Object.hasOwn(files, 'manifest')) throw new RunnerError('bad_input', 'the channel zip has no manifest at its root');
-  const manifest = strFromU8(files.manifest);
+  // latin1 maps each byte to one character and back, so bytes that are not UTF-8 survive the edit.
+  // A UTF-8 BOM reads as three latin1 characters, not whitespace: set it aside so the first line matches.
+  const text = Buffer.from(files.manifest).toString('latin1');
+  const bom = text.startsWith('\xef\xbb\xbf') ? '\xef\xbb\xbf' : '';
+  const manifest = text.slice(bom.length);
   const plain = manifest.split(/\r?\n/).filter((l) => !/^\s*bsprof_/.test(l)).join('\n');
-  const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: strToU8(m) }));
+  const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: new Uint8Array(Buffer.from(bom + m, 'latin1')) }));
   return { profile: rezip(withBsprof(manifest)), plain: rezip(plain) };
 }
 
@@ -251,6 +309,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
 
   const records: RepeatRecord[] = [];
   let longestMs = 0;
+  // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): two scene
+  // waits, the profile, the Resource Monitor session with its wait for a flush (up to 75 s after
+  // `rrmSeconds`), and 120 s for two installs, two launches, 503 retries and polling.
+  const fullTryMs = (profileSeconds + rrmSeconds + 75 + 120) * 1000 + 2 * sceneTimeoutMs;
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
     for (const build of order) {
@@ -262,15 +324,17 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       // A Cloud Device sometimes stalls a launch (no scene, or a scene too late for the profile):
       // install and try once more, if the deadline leaves room.
       let m: Awaited<ReturnType<typeof measure>>;
+      let tried: number;
       for (let attempt = 1; ; attempt++) {
-        const tried = now();
+        tried = now();
         try {
           m = await measure(build, name);
           break;
         } catch (e) {
           const stalled = e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'profile_too_short');
           if (attempt >= 2 || !stalled) throw e;
-          const needMs = Math.max(longestMs, now() - tried);
+          // A stall fails early, so its own length says little: assume a whole build and repeat.
+          const needMs = Math.max(longestMs, fullTryMs);
           if (o.deadlineMs !== undefined && now() + needMs > o.deadlineMs) {
             throw new RunnerError('out_of_time', `${name} stalled (${e.message}) and a second try would end after the deadline`);
           }
@@ -281,7 +345,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       const record: RepeatRecord = { build, repeat: i + 1, bsprofPath, rrmPath: s.path, rrmFlushed: s.flushed, window, metrics, panelCounts };
       records.push(record);
       o.onRepeat?.(record);
-      longestMs = Math.max(longestMs, now() - began);
+      longestMs = Math.max(longestMs, now() - tried); // the try that worked, not a stalled one before it
       log('repeat', { build, repeat: i + 1, flushed: s.flushed, seconds: Math.round((now() - began) / 1000), panelCounts });
     }
   }
