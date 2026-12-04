@@ -18,10 +18,13 @@ Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not
 export interface CliDeps {
   runOnRce: typeof runOnRce;
   compareBuilds: typeof compareBuilds;
+  /** Progress and errors (stderr by default). */
   log: (line: string) => void;
+  /** What the user asked to see, such as --help (stdout by default). */
+  print: (text: string) => void;
 }
 
-const DEFAULTS: CliDeps = { runOnRce, compareBuilds, log: (line) => console.error(line) };
+const DEFAULTS: CliDeps = { runOnRce, compareBuilds, log: (line) => console.error(line), print: (text) => console.log(text) };
 
 const whole = (v: string | undefined, name: string, def: number, lo: number, hi: number) => {
   if (v === undefined) return def;
@@ -61,7 +64,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       },
     });
     if (values.help) {
-      log(USAGE);
+      deps.print(USAGE);
       return 0;
     }
     if (positionals.length !== 1 || positionals[0] !== 'compare') throw new Error('the only command is compare');

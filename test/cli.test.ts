@@ -24,6 +24,7 @@ function setup(over: { report?: typeof pass; throws?: Error; stopped?: boolean }
   const seen: { runOpts?: unknown; compareOpts?: Record<string, unknown> } = {};
   const deps: CliDeps = {
     log: (l) => void lines.push(l),
+    print: (l) => void lines.push(`stdout: ${l}`),
     runOnRce: async (o, body) => {
       seen.runOpts = o;
       assert.equal(o.errorExitCode, 2, 'a stray error must not exit 1 (report failed)');
@@ -94,7 +95,7 @@ test('cli: bad arguments exit 2 before any Run', async () => {
 test('cli: --help prints the usage and exits 0', async () => {
   const s = setup();
   assert.equal(await main(['--help'], s.env, s.deps), 0);
-  assert.ok(s.lines.some((l) => /roku-perf-runner compare --base/.test(l)));
+  assert.ok(s.lines.some((l) => /^stdout: [\s\S]*roku-perf-runner compare --base/.test(l)));
 });
 
 test('cli: a failure before the Run, or an --out that is a file, exits 2', async () => {
@@ -134,7 +135,9 @@ test('bin: exits 2 on bad arguments and on a missing environment', () => {
   const env = { PATH: process.env.PATH ?? '' };
   assert.equal(spawnSync(process.execPath, [bin, 'compare'], { env }).status, 2);
   assert.equal(spawnSync(process.execPath, [bin, 'compare', '--base', 'a', '--head', 'b', '--flow', 'c'], { env }).status, 2);
-  assert.equal(spawnSync(process.execPath, [bin, '--help'], { env }).status, 0);
+  const help = spawnSync(process.execPath, [bin, '--help'], { env, encoding: 'utf8' });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /roku-perf-runner compare/);
 });
 
 test('cli: a channel that is not a valid zip exits 2 before any Run', async () => {
