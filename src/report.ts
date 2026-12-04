@@ -14,10 +14,12 @@ export interface ReportInput {
   thresholdPct: number;
   /** Cloud Device minutes the comparison used, for the report. */
   rceMinutes?: number;
+  /** Metrics that must be there: any one absent from a repeat is `missing`, even if both builds lack it. */
+  expected?: readonly string[];
 }
 
 export interface Report {
-  /** False when any metric is `worse` or `missing`: a gate can't vouch for a build it could not measure. */
+  /** False when any metric is `worse` or `missing`, or none was compared: a gate can't vouch for a build it could not measure. */
   ok: boolean;
   thresholdPct: number;
   repeats: { base: number; head: number };
@@ -28,21 +30,29 @@ export interface Report {
   rceMinutes?: number;
 }
 
+// Metric names go into Markdown tables and object keys: keep them plain.
+const NAME = /^(?!__proto__$)[A-Za-z0-9_.-]{1,64}$/; // `__proto__` would vanish as an object key
+const PANELS = new Set(Object.keys(RRM_PANEL_METRICS));
+
 function check(side: string, repeats: unknown): RepeatResult[] {
   if (!Array.isArray(repeats) || repeats.length === 0) throw new RunnerError('bad_input', `${side} needs at least one repeat`);
   for (const r of repeats) {
+    const m = r?.metrics;
+    const c = r?.panelCounts;
     const ok =
-      typeof r?.metrics === 'object' && r.metrics !== null && Object.values(r.metrics).every(Number.isFinite) &&
-      (r.panelCounts === undefined || (typeof r.panelCounts === 'object' && r.panelCounts !== null &&
-        Object.values(r.panelCounts).every((n) => Number.isInteger(n) && (n as number) >= 0)));
-    if (!ok) throw new RunnerError('bad_input', `${side}: each repeat needs finite metrics and whole, non-negative panel counts`);
+      typeof m === 'object' && m !== null && !Array.isArray(m) &&
+      Object.entries(m).every(([k, v]) => NAME.test(k) && Number.isFinite(v)) &&
+      (c === undefined || (typeof c === 'object' && c !== null && !Array.isArray(c) &&
+        Object.entries(c).every(([k, n]) => PANELS.has(k) && Number.isInteger(n) && (n as number) >= 0)));
+    if (!ok) throw new RunnerError('bad_input', `${side}: each repeat needs finite metrics with plain names (${NAME}), and panel counts that are whole, non-negative and keyed by RRM_PANEL_METRICS panels`);
   }
   return repeats;
 }
 
 /**
  * Compares the repeats of two builds. A metric is compared only if every repeat of both builds has
- * it, and its Resource Monitor panel (if counted) has samples in every repeat. Anything else is `missing`.
+ * it, and, for a Resource Monitor metric, its panel has samples in the flow window in every repeat
+ * (a repeat with no `panelCounts`, or no count for the panel, counts 0). Anything else is `missing`.
  */
 export function buildReport(input: ReportInput): Report {
   const base = check('base', input?.base);
@@ -52,27 +62,32 @@ export function buildReport(input: ReportInput): Report {
     throw new RunnerError('bad_input', 'rceMinutes must be a finite number >= 0');
   }
 
+  const expected = input.expected ?? [];
+  if (!Array.isArray(expected) || !expected.every((n) => typeof n === 'string' && NAME.test(n))) {
+    throw new RunnerError('bad_input', `expected must be a list of plain metric names (${NAME})`);
+  }
+  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...expected]);
+  const missing = new Set<string>();
+  for (const n of names) if (!all.every((r) => Object.hasOwn(r.metrics, n))) missing.add(n);
+
+  // Every Resource Monitor metric needs samples in the flow window in every repeat; no count is 0.
   const panels: Report['panels'] = {};
-  const dropped = new Set<string>();
-  for (const panel of Object.keys(RRM_PANEL_METRICS)) {
-    if (!all.some((r) => r.panelCounts && Object.hasOwn(r.panelCounts, panel))) continue;
+  for (const [panel, metrics] of Object.entries(RRM_PANEL_METRICS)) {
+    const used = metrics.filter((m) => names.has(m));
+    if (!used.length && !all.some((r) => r.panelCounts && Object.hasOwn(r.panelCounts, panel))) continue;
     const counts = (rs: RepeatResult[]) => rs.map((r) => (r.panelCounts && Object.hasOwn(r.panelCounts, panel) ? r.panelCounts[panel] : 0));
     panels[panel] = { base: counts(base), head: counts(head) };
-    if ([...panels[panel].base, ...panels[panel].head].some((n) => n === 0)) for (const m of RRM_PANEL_METRICS[panel]) dropped.add(m);
+    if ([...panels[panel].base, ...panels[panel].head].includes(0)) for (const m of metrics) missing.add(m);
   }
 
-  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...dropped]);
-  const missing = new Set(dropped);
   const samples = (rs: RepeatResult[]): Samples => {
     const out: Samples = {};
     for (const n of names) if (!missing.has(n)) out[n] = rs.map((r) => r.metrics[n]);
     return out;
   };
-  for (const n of names) if (!all.every((r) => Object.hasOwn(r.metrics, n))) missing.add(n);
-
   const { rows } = compare(samples(base), samples(head), { thresholdPct: input.thresholdPct, higherIsBetter: HIGHER_IS_BETTER });
   return {
-    ok: missing.size === 0 && rows.every((r) => r.verdict !== 'worse'),
+    ok: rows.length > 0 && missing.size === 0 && rows.every((r) => r.verdict !== 'worse'),
     thresholdPct: input.thresholdPct,
     repeats: { base: base.length, head: head.length },
     rows,
@@ -83,7 +98,7 @@ export function buildReport(input: ReportInput): Report {
 }
 
 const num = (n: number) => String(Math.round(n * 1000) / 1000);
-const delta = (d: number) => (d === Infinity ? '+∞' : d === -Infinity ? '-∞' : `${d > 0 ? '+' : ''}${d.toFixed(1)}`);
+const delta = (d: number) => (d === Infinity ? '+∞' : d === -Infinity ? '-∞' : `${d > 0 ? '+' : ''}${d.toFixed(2)}`);
 
 /** The report as Markdown, for a CI summary or a PR comment. Worse rows come first. */
 export function reportMarkdown(r: Report): string {

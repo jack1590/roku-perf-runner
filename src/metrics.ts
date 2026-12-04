@@ -43,7 +43,7 @@ const renderMedian = (xs: number[]): number => {
   const rendered = xs.filter((x) => x > 0);
   return rendered.length ? median(rendered) : 0;
 };
-type Stat = 'median' | 'renderMedian' | 'peak' | 'sum';
+type Stat = 'median' | 'renderMedian' | 'peak' | 'mean';
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const groupSum = (s: Sample, field: string): number | undefined => {
   if (!Array.isArray(s.groups)) return NaN;
@@ -56,34 +56,31 @@ const groupSum = (s: Sample, field: string): number | undefined => {
   return total;
 };
 
-// [metric prefix, `session.live` key, value of one sample, stats]. The metric name ends in `_median`
-// (`median`, `renderMedian`) or `_peak`; a `sum` is a total over the session and adds no suffix.
-const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown, readonly Stat[]]> = [
-  ['rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
-  ['rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
-  ['rrm_cpu_pct', 'channel_cpu_usage', (s) => s.total, ['median', 'peak']],
-  ['rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
-  ['rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
-  ['rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
-  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['renderMedian']],
-  ['rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
-  ['rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['sum']],
-  ['rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['sum']],
-  ['rrm_bs_objects', 'bs_objects', (s) => groupSum(s, 'objects_count'), ['peak']],
-  ['rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
+// [panel, metric prefix, `session.live` key, value of one sample, stats]. The metric name ends in
+// `_median` (`median`, `renderMedian`), `_peak` or `_mean`. Panels use roku-perf's `RRM_PANELS` names.
+const RRM_SERIES: ReadonlyArray<readonly [string, string, string, (s: Sample) => unknown, readonly Stat[]]> = [
+  ['memory', 'rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
+  ['memory', 'rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
+  ['cpu', 'rrm_cpu_pct', 'channel_cpu_usage', (s) => s.total, ['median', 'peak']],
+  ['graphics_memory', 'rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
+  ['scenegraph_nodes', 'rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
+  ['scenegraph_nodes', 'rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
+  ['frame_rate', 'rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['renderMedian']],
+  ['registry_usage', 'rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
+  // Per sample, not a total: a total would grow with the window, which differs between repeats.
+  ['sgrendezvous', 'rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['mean']],
+  ['sgrendezvous', 'rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['mean']],
+  ['object_byte_count', 'rrm_bs_objects', 'bs_objects', (s) => groupSum(s, 'objects_count'), ['peak']],
+  ['object_byte_count', 'rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
 ];
+const metricName = (prefix: string, stat: Stat) => `${prefix}_${stat === 'renderMedian' ? 'median' : stat}`;
 
 /** The metrics `rrmMetrics` gives for each Resource Monitor panel, by roku-perf's `RRM_PANELS` names. */
-export const RRM_PANEL_METRICS: Readonly<Record<string, readonly string[]>> = {
-  memory: ['rrm_memory_used_bytes_median', 'rrm_memory_used_bytes_peak', 'rrm_memory_anon_bytes_peak'],
-  graphics_memory: ['rrm_texture_bytes_peak'],
-  cpu: ['rrm_cpu_pct_median', 'rrm_cpu_pct_peak'],
-  scenegraph_nodes: ['rrm_nodes_peak', 'rrm_nodes_bytes_peak'],
-  frame_rate: ['rrm_fps_median'],
-  registry_usage: ['rrm_registry_bytes_peak'],
-  sgrendezvous: ['rrm_rendezvous_count', 'rrm_rendezvous_time'],
-  object_byte_count: ['rrm_bs_objects_peak', 'rrm_bs_objects_bytes_peak'],
-};
+export const RRM_PANEL_METRICS: Readonly<Record<string, readonly string[]>> = (() => {
+  const out: Record<string, string[]> = {};
+  for (const [panel, prefix, , , stats] of RRM_SERIES) (out[panel] ??= []).push(...stats.map((st) => metricName(prefix, st)));
+  return out;
+})();
 
 /** Epoch milliseconds, both ends inclusive: only samples whose `timestamp` falls inside count. */
 export interface Window {
@@ -130,9 +127,10 @@ function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Samp
 /**
  * Median, peak or total per panel of a Roku Resource Monitor session file, optionally only from the
  * samples inside `window`. Samples with no value (the panel reports `null` while idle) are left out.
- * A series that is missing, not an array, too long, or holds a sample with a value that is not a
- * number is skipped, so `compare()` lists its metrics as missing. Frame rate counts only samples
- * that rendered frames (0 if none did). Without a window, medians and totals cover the whole file
+ * A series that is missing, not an array, too long, or holds a sample inside the window with a value
+ * that is not a number is skipped, so `compare()` lists its metrics as missing. Samples outside the
+ * window are not read. Frame rate counts only samples
+ * that rendered frames (0 if none did). Without a window, every stat covers the whole file
  * (about 60 s: headless Resource Monitor saves on a 60 s timer).
  */
 export function rrmMetrics(buf: Buffer, window?: Window): Metrics {
@@ -140,15 +138,16 @@ export function rrmMetrics(buf: Buffer, window?: Window): Metrics {
   const live = parseLive(buf);
   if (!live) return {};
   const out: Metrics = {};
-  for (const [name, key, pick, stats] of RRM_SERIES) {
+  for (const [, name, key, pick, stats] of RRM_SERIES) {
     const values = seriesValues(live, key, pick, window);
     if (!values?.length) continue;
     for (const stat of stats) {
-      const [metric, v] =
-        stat === 'median' ? [`${name}_median`, median(values)]
-        : stat === 'renderMedian' ? [`${name}_median`, renderMedian(values)]
-        : stat === 'peak' ? [`${name}_peak`, values.reduce((a, b) => Math.max(a, b))]
-        : [name, values.reduce((a, b) => a + b, 0)];
+      const v =
+        stat === 'median' ? median(values)
+        : stat === 'renderMedian' ? renderMedian(values)
+        : stat === 'peak' ? values.reduce((a, b) => Math.max(a, b))
+        : values.reduce((a, b) => a + b, 0) / values.length;
+      const metric = metricName(name, stat);
       // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.
       if (Number.isFinite(v)) out[metric] = v;
     }

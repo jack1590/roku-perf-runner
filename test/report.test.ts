@@ -30,8 +30,8 @@ test('buildReport: the same numbers on both builds pass, every row same', () => 
 
 test('buildReport: a worse metric fails; frame rate counts higher as better', () => {
   const r = buildReport({
-    base: [rep({ bsprof_cpu_us: 100, rrm_fps_median: 60 })],
-    head: [rep({ bsprof_cpu_us: 150, rrm_fps_median: 70 })],
+    base: [rep({ bsprof_cpu_us: 100, rrm_fps_median: 60 }, { frame_rate: 5 })],
+    head: [rep({ bsprof_cpu_us: 150, rrm_fps_median: 70 }, { frame_rate: 5 })],
     thresholdPct: 5,
   });
   assert.equal(r.ok, false);
@@ -94,7 +94,7 @@ test('reportMarkdown: verdict line, worse rows first, missing, panel counts, min
   );
   const lines = md.split('\n');
   assert.match(lines[0], /^\*\*FAIL\*\*: 1 worse, 1 missing \(threshold 5 %, 1 base and 1 head repeats\)$/);
-  assert.ok(md.indexOf('| bsprof_cpu_us | 100 | 150 | +50.0 | worse |') < md.indexOf('| rrm_cpu_pct_peak | 5 | 5 | 0.0 | same |'));
+  assert.ok(md.indexOf('| bsprof_cpu_us | 100 | 150 | +50.00 | worse |') < md.indexOf('| rrm_cpu_pct_peak | 5 | 5 | 0.00 | same |'));
   assert.match(md, /Missing: `rrm_fps_median`/);
   assert.match(md, /\| cpu \| 12 \| 11 \|/);
   assert.match(md, /RCE minutes used: 6\.25/);
@@ -103,8 +103,39 @@ test('reportMarkdown: verdict line, worse rows first, missing, panel counts, min
 test('reportMarkdown: a pass with no panels and a zero base', () => {
   const md = reportMarkdown(buildReport({ base: [rep({ a: 0 })], head: [rep({ a: 0 })], thresholdPct: 5 }));
   assert.match(md.split('\n')[0], /^\*\*PASS\*\*: 0 worse, 0 missing/);
-  assert.match(md, /\| a \| 0 \| 0 \| 0\.0 \| same \|/);
+  assert.match(md, /\| a \| 0 \| 0 \| 0\.00 \| same \|/);
   assert.doesNotMatch(md, /Panel samples|RCE minutes/);
   const inf = reportMarkdown(buildReport({ base: [rep({ a: 0 })], head: [rep({ a: 3 })], thresholdPct: 5 }));
   assert.match(inf, /\| a \| 0 \| 3 \| \+∞ \| worse \|/);
+});
+
+test('buildReport: nothing compared is a fail, and an expected metric both builds lack is missing', () => {
+  const none = buildReport({ base: [rep({})], head: [rep({})], thresholdPct: 5 });
+  assert.equal(none.ok, false);
+  const r = buildReport({ base: [rep({ a: 1 })], head: [rep({ a: 1 })], thresholdPct: 5, expected: ['a', 'bsprof_cpu_us'] });
+  assert.deepEqual(r.missing, ['bsprof_cpu_us']);
+  assert.equal(r.ok, false);
+});
+
+test('buildReport: a Resource Monitor metric with no panel count is missing, never compared unchecked', () => {
+  const r = buildReport({
+    base: [rep({ rrm_cpu_pct_peak: 5, rrm_texture_bytes_peak: 9 }, { cpu: 3 })],
+    head: [rep({ rrm_cpu_pct_peak: 5, rrm_texture_bytes_peak: 9 }, { cpu: 3 })],
+    thresholdPct: 5,
+  });
+  assert.deepEqual(r.rows.map((x) => x.metric), ['rrm_cpu_pct_peak']);
+  assert.ok(r.missing.includes('rrm_texture_bytes_peak'));
+  assert.deepEqual(r.panels.graphics_memory, { base: [0], head: [0] });
+  assert.equal(r.ok, false);
+});
+
+test('buildReport refuses unknown panels and names that would break the report', () => {
+  for (const bad of [
+    { base: [rep({ a: 1 }, { cpuu: 3 })], head: [rep({ a: 1 })], thresholdPct: 5 },
+    { base: [rep(JSON.parse('{"__proto__": 1}'))], head: [rep({ a: 1 })], thresholdPct: 5 },
+    { base: [rep({ 'a|b': 1 })], head: [rep({ a: 1 })], thresholdPct: 5 },
+    { base: [rep({ a: 1 })], head: [rep({ a: 1 })], thresholdPct: 5, expected: ['x`y'] },
+  ]) {
+    assert.throws(() => buildReport(bad as never), (e) => e instanceof RunnerError && e.code === 'bad_input');
+  }
 });
