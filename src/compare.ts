@@ -122,7 +122,6 @@ function centralEntries(zip: Buffer): Map<string, { crc: number; name: string }>
   for (let n = 0; n < count; n++) {
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) return undefined;
     const nameLen = zip.readUInt16LE(at + 28);
-    // Names are UTF-8 only with flag bit 11 set (Info-ZIP on Unix leaves it off), as fflate reads them.
     const raw = zip.subarray(at + 46, at + 46 + nameLen);
     // fflate decodes a name flagged UTF-8 (bit 11) with a default TextDecoder, and any other as
     // latin1 (Info-ZIP on Unix leaves the flag off). zipSync writes names back as UTF-8, so the real
