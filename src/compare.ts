@@ -405,7 +405,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         // A failed launch step may be boot-time flakiness, but a refused launch or a wrong channel id
         // fails every time: allow it 2 more tries, then pass the failure on as it is.
         if (e.code === 'flow_failed' && ++launchFailures > 2) throw e;
-        if (Date.now() - started >= budgetMs) {
+        // A relaunch needs room for its launch step (up to 30 s) and the probes after it: with less
+        // left, end here rather than run past the budget.
+        if (budgetMs - (Date.now() - started) < Math.min(sceneTimeoutMs, 45_000)) {
           if (e.code === 'flow_failed') throw e;
           if (budgetMs < warmUpMs) {
             throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(budgetMs / 1000)} s by the deadline after ${launches} launches (${e.message})`);
