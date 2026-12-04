@@ -135,6 +135,9 @@ test('bin: exits 2 on bad arguments and on a missing environment', () => {
   const env = { PATH: process.env.PATH ?? '' };
   assert.equal(spawnSync(process.execPath, [bin, 'compare'], { env }).status, 2);
   assert.equal(spawnSync(process.execPath, [bin, 'compare', '--base', 'a', '--head', 'b', '--flow', 'c'], { env }).status, 2);
+  // A stray error outside the Run's handlers (here a timer that throws) exits 2, even after --help.
+  const stray = spawnSync(process.execPath, ['--import', 'data:text/javascript,setTimeout(() => { throw new Error("stray") }, 0)', bin, '--help'], { env });
+  assert.equal(stray.status, 2);
   const help = spawnSync(process.execPath, [bin, '--help'], { env, encoding: 'utf8' });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /roku-perf-runner compare/);

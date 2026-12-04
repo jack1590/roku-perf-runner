@@ -5,8 +5,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- The `roku-perf-runner compare` CLI for CI steps: one Cloud Device Run, `compareBuilds`, the report files and the job summary; exit codes 0 pass, 1 fail, 2 could not compare.
-- `runOnRce`: one Cloud Device Run that is always stopped, also on SIGINT/SIGTERM, an uncaught exception or an unhandled rejection. `roku-rce` is a runtime dependency now.
+- The `roku-perf-runner compare` CLI for CI steps: one Cloud Device Run, `compareBuilds`, the report files and the job summary; exit codes 0 pass, 1 fail, 2 could not compare, 130/143 cancelled. Also exported as `cliMain` and `CLI_USAGE`.
+- `runOnRce`: one Cloud Device Run that is always stopped, also on SIGINT/SIGTERM (exits 130/143), an uncaught exception or an unhandled rejection (exits `errorExitCode`, default 1). `roku-rce` is a runtime dependency now.
+- `RunnerError` codes `flow_failed`, `scene_timeout`, `profile_too_short` and `out_of_time`.
 - `reportOnly` in `buildReport` and `compareBuilds`: metrics shown with their change and a reason but no verdict; still owed. `compareBuilds` defaults to `RCE_REPORT_ONLY` (texture, which grows about 2.2 MB with every repeat on a Cloud Device).
 - `compareBuilds`: compares two channel zips on one device over N repeats (ABBA): a profile of the flow on a profiler install, and a Resource Monitor session with the flow looping on an install without the profiler, then the report. Options `deadlineMs` and `onRepeat` keep a long comparison within a Run's cap and keep what it measured. Each install first deletes the old dev channel when the device can, and a build and repeat whose launch stalls is tried once more. Also `channelVariants` (caps set by `ZipLimits`: zip size, unzipped size, entries) and `sceneRootCount`.
 - `npm run live:compare -- aa|ab` and the `mode` input of the live workflow: an A/A and an A/B comparison on a Cloud Device.

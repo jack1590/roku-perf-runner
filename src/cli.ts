@@ -13,7 +13,8 @@ export const USAGE = `Usage:
 Compares two channel builds on one Roku Cloud Emulator Run.
 Environment: RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT.
 Writes out/repeats.jsonl, out/report.json and out/report.md (and the job summary on GitHub).
-Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not compare.`;
+Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not compare,
+130 or 143 cancelled (SIGINT or SIGTERM; the Run is stopped first).`;
 
 export interface CliDeps {
   runOnRce: typeof runOnRce;

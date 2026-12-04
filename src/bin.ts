@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { main } from './cli.js';
 
+// A stray error outside the Run's own handlers (before the device lookup, after the Run) means the
+// comparison can't be trusted: exit 2, never 1 ("the report failed") or 0.
+for (const event of ['uncaughtException', 'unhandledRejection']) {
+  process.on(event, (e) => {
+    console.error(event, e);
+    process.exitCode = 2;
+  });
+}
+
 // A higher code set by a stray error during the Run's stop must not be lowered.
 const code = await main(process.argv.slice(2)).catch((e: unknown) => {
   console.error(e);
