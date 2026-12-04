@@ -45,8 +45,9 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /**
  * Starts one billed Cloud Device Run from a Snapshot, runs `body` on it, and always stops the Run it
  * started: after `body`, on SIGINT/SIGTERM (then exits 130/143), and on an uncaught exception or an
- * unhandled rejection (then exits 1). A failed stop is retried 3 times. Returns whether `body` passed
- * and whether the stop is confirmed; `stopped: false` means the Run may still be billing.
+ * unhandled rejection (then exits `errorExitCode`, default 1). A failed stop is retried 3 times.
+ * Returns whether `body` passed and whether the stop is confirmed; `stopped: false` means the Run may
+ * still be billing.
  */
 export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Promise<boolean>): Promise<{ passed: boolean; stopped: boolean }> {
   if (!o.token || !o.devPassword || (o.device !== 0 && !o.device) || !o.snapshot) {
@@ -103,7 +104,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       stopping = true;
       log(`${sig}: stopping the Run`);
       handlerStop = (async () => {
-        // A start still waiting for its answer may not track its Run yet: give it up to 4 s to settle.
+        // A start still waiting for its answer may not track its Run yet: give it `startGraceMs` (default 4 s) to settle.
         let settled = !starting;
         await Promise.race([starting?.catch(() => {}).then(() => (settled = true)), sleep(o.startGraceMs ?? 4000)]);
         const ok = await stopOwnRuns(3000, 1);
