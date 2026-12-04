@@ -155,13 +155,17 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
 /** Most a Resource Monitor session waits for its file after `rrmSeconds` (roku-perf's flush timeout). */
 const FLUSH_WAIT_S = 75;
 
+/** `compareBuilds`' defaults for `profileSeconds` and `rrmSeconds`, shared with `typicalTryMs`. */
+const DEFAULT_PROFILE_S = 30;
+const DEFAULT_RRM_S = 20;
+
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
  * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
  * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` keeps twice that (one
  * repeat of both builds) when it warms up.
  */
-export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
+export function typicalTryMs(profileSeconds = DEFAULT_PROFILE_S, rrmSeconds = DEFAULT_RRM_S): number {
   return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
 }
 
@@ -242,8 +246,8 @@ const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n 
 export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: Report; repeats: RepeatRecord[] }> {
   const repeats = o.repeats ?? 3;
   const channelId = o.channelId ?? 'dev';
-  const profileSeconds = o.profileSeconds ?? 30;
-  const rrmSeconds = o.rrmSeconds ?? 20;
+  const profileSeconds = o.profileSeconds ?? DEFAULT_PROFILE_S;
+  const rrmSeconds = o.rrmSeconds ?? DEFAULT_RRM_S;
   const sceneTimeoutMs = o.sceneTimeoutMs ?? 90_000;
   const warmUpMs = o.warmUpMs ?? 240_000;
   const thresholdPct = o.thresholdPct ?? 5;
@@ -415,7 +419,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
           throw new RunnerError('scene_timeout', `the warm-up showed no scene in ${Math.round(warmUpMs / 1000)} s and ${launches} launches (${e.message})`);
         }
         log('warm-up retry', { launches, reason: e.message });
-        await o.device.keypress('Home').catch(() => {});
+        // Through runFlow, so a key press that never answers is cut by its call timeout.
+        await runFlow(o.device, { name: 'home', steps: [{ press: 'Home' }] }).catch(() => {});
         await sleep(1000);
       }
     }
