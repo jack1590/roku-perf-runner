@@ -50,6 +50,15 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+      # Guards the npm tarball: the published package must hold the compiled code.
+      - name: The package ships its compiled code
+        shell: bash
+        run: |
+          npm pack --dry-run --json | node -e "
+            const [p] = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            if (!p.files.some((f) => f.path === 'dist/index.js')) { console.error('dist/index.js is missing from the package'); process.exit(1); }
+            console.log(p.name, p.version, p.entryCount, 'files');
+          "
 
   version:
     needs: changes
