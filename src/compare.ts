@@ -1,0 +1,293 @@
+import path from 'node:path';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
+import { sceneRootCount } from './ecp.js';
+import { RunnerError } from './errors.js';
+import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
+import { bsprofMetrics, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
+import { buildReport, type Report } from './report.js';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
+
+const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
+// Roku caps a sideloaded channel far below these; anything bigger is not a channel.
+const MAX_ZIP_BYTES = 64 * 1024 * 1024;
+const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
+const SCENE_POLL_MS = 5_000;
+// A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
+const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
+const BSPROF_METRICS = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
+
+/**
+ * A device that can also sideload, such as a roku-rce `RceInstance`. With `deleteDevChannel`, the
+ * old channel is deleted before each install, so what it left on the device is freed first.
+ */
+export type InstallDevice = Device & { install(zip: Buffer, fileName?: string): Promise<unknown>; deleteDevChannel?(): Promise<unknown> };
+
+export interface CompareBuildsOptions {
+  device: InstallDevice;
+  /** Where roku-perf captures from: the same device, as a roku-perf target. */
+  target: RokuTarget;
+  /** Channel zips. Each is installed twice per repeat: with the profiler keys, and without any. */
+  base: Buffer;
+  head: Buffer;
+  /** Runs once during each profile, and in a loop for each whole Resource Monitor session. Should end where it began. */
+  flow: Flow;
+  /** Capture files go here. */
+  outDir: string;
+  /** 1 to 10. Default 3. */
+  repeats?: number;
+  /** Default 5. */
+  thresholdPct?: number;
+  /** Default `dev`. */
+  channelId?: string;
+  /**
+   * Profile length. Default 30. A flow that alone takes longer throws `bad_input`; a scene too late for
+   * the flow to end inside the profile throws `profile_too_short` (after one more try).
+   */
+  profileSeconds?: number;
+  /** Resource Monitor length asked for; the file holds about 60 s whatever this is. Default 20. */
+  rrmSeconds?: number;
+  /** Longest wait for the scene after a launch. Default 90000. */
+  sceneTimeoutMs?: number;
+  /**
+   * Epoch ms to finish by, such as the Run's cap less a margin. Before each build and repeat, the
+   * comparison throws `out_of_time` if the longest one so far would overrun it.
+   */
+  deadlineMs?: number;
+  /** Called with each build and repeat as it completes, so a later failure keeps what was measured. */
+  onRepeat?: (record: RepeatRecord) => void;
+  /** When the Cloud Device Run started, to report the RCE minutes used. */
+  rceStartedAtMs?: number;
+  /** Progress lines, for a CI log. */
+  log?: (event: string, data: Record<string, unknown>) => void;
+  /** The clock for flow windows and RCE minutes; must match the clock of Resource Monitor timestamps (the host running it). */
+  now?: () => number;
+  /** Stand-ins for roku-perf's captures, for tests. */
+  capture?: { bsprof?: typeof captureBsprof; rrm?: typeof captureResourceMonitor };
+}
+
+export interface RepeatRecord {
+  build: 'base' | 'head';
+  repeat: number;
+  bsprofPath: string;
+  rrmPath: string;
+  rrmFlushed: boolean;
+  window: SampleWindow;
+  metrics: Metrics;
+  panelCounts: Record<string, number>;
+}
+
+/**
+ * The two installs of one channel zip: `profile` with roku-perf's profiler keys, `plain` with every
+ * `bsprof_*` line removed. `limits` caps the zip and its unzipped size (defaults 64 MiB and 256 MiB).
+ */
+export function channelVariants(zip: Buffer, limits = { zipBytes: MAX_ZIP_BYTES, unzippedBytes: MAX_UNZIPPED_BYTES }): { profile: Buffer; plain: Buffer } {
+  if (!Buffer.isBuffer(zip) || zip.length > limits.zipBytes) throw new RunnerError('bad_input', `the channel must be a zip of at most ${limits.zipBytes} bytes`);
+  let files: Record<string, Uint8Array>;
+  let total = 0;
+  try {
+    // The sizes in the headers are checked before anything is inflated; fflate fails on a size that lies.
+    files = unzipSync(new Uint8Array(zip), {
+      filter: (f) => {
+        total += f.originalSize;
+        if (total > limits.unzippedBytes) throw new RunnerError('bad_input', `the channel unzips to more than ${limits.unzippedBytes} bytes`);
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e instanceof RunnerError) throw e;
+    throw new RunnerError('bad_input', 'the channel is not a zip');
+  }
+  if (!Object.hasOwn(files, 'manifest')) throw new RunnerError('bad_input', 'the channel zip has no manifest at its root');
+  const manifest = strFromU8(files.manifest);
+  const plain = manifest.split(/\r?\n/).filter((l) => !/^\s*bsprof_/.test(l)).join('\n');
+  const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: strToU8(m) }));
+  return { profile: rezip(withBsprof(manifest)), plain: rezip(plain) };
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// A capture that wrote no file, or one too big to be ours, reads as empty, which the readers turn
+// into no metrics: the report fails closed.
+const readOrEmpty = (p: string) => {
+  try {
+    if (statSync(p).size > MAX_CAPTURE_BYTES) return Buffer.alloc(0);
+    return readFileSync(p);
+  } catch {
+    return Buffer.alloc(0);
+  }
+};
+const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
+
+/**
+ * Compares two channel builds on one device: per repeat (order ABBA), a profile of the flow on the
+ * profiler install, then a Resource Monitor session on the plain install with the flow looping
+ * throughout. Resource Monitor metrics come only from samples taken while the flow looped; profiler
+ * totals cover the whole capture (channel start, the flow, the idle tail and the Home that ends it).
+ * Throws `bad_input`, `flow_failed`, `scene_timeout`, `profile_too_short` or `out_of_time`; capture
+ * and device errors pass through.
+ */
+export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: Report; repeats: RepeatRecord[] }> {
+  const repeats = o.repeats ?? 3;
+  const channelId = o.channelId ?? 'dev';
+  const profileSeconds = o.profileSeconds ?? 30;
+  const rrmSeconds = o.rrmSeconds ?? 20;
+  const sceneTimeoutMs = o.sceneTimeoutMs ?? 90_000;
+  const thresholdPct = o.thresholdPct ?? 5;
+  if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');
+  if (!APP_ID.test(channelId)) throw new RunnerError('bad_input', 'channelId must be an app id such as dev');
+  if (!intIn(profileSeconds, 1, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds and rrmSeconds must be whole seconds 1..600');
+  if (!intIn(sceneTimeoutMs, 1, 600_000)) throw new RunnerError('bad_input', 'sceneTimeoutMs must be 1..600000');
+  if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
+  if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
+  const flow = validateFlow(o.flow);
+  mkdirSync(o.outDir, { recursive: true });
+  const variants = { base: channelVariants(o.base), head: channelVariants(o.head) };
+  const now = o.now ?? Date.now;
+  const log = o.log ?? (() => {});
+  const bsprof = o.capture?.bsprof ?? captureBsprof;
+  const rrm = o.capture?.rrm ?? captureResourceMonitor;
+  const launch: Flow = { name: 'launch', steps: [{ launch: channelId }, { until: { activeApp: channelId }, timeoutMs: 30_000 }] };
+
+  const install = async (zip: Buffer, fileName: string) => {
+    if (o.device.deleteDevChannel) await o.device.deleteDevChannel();
+    await o.device.install(zip, fileName);
+  };
+  const run = async (f: Flow) => {
+    const r = await runFlow(o.device, f);
+    if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
+  };
+  const waitForScene = async () => {
+    const started = Date.now();
+    for (;;) {
+      // A device whose ECP call hangs must not stall the wait past its timeout.
+      let timer: NodeJS.Timeout | undefined;
+      const answer = await Promise.race([
+        o.device.ecp('query/sgnodes/roots').catch(() => ''),
+        new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
+      ]);
+      clearTimeout(timer);
+      const roots = sceneRootCount(answer);
+      if (roots !== undefined && roots > 0) return;
+      if (Date.now() - started > sceneTimeoutMs) throw new RunnerError('scene_timeout', `no scene after ${sceneTimeoutMs} ms`);
+      await sleep(250);
+    }
+  };
+  // The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
+  // ponytail: a fixed retry, also in scripts/live-smoke.mjs; move it into roku-perf's captureBsprof.
+  const profile = async (out: string) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await bsprof({ target: o.target, out, seconds: profileSeconds });
+      } catch (e) {
+        if (attempt >= 10 || !/HTTP 503/.test((e as Error).message)) throw e;
+        await sleep(1000);
+      }
+    }
+  };
+
+  /** One build and repeat: the profile, then the Resource Monitor session. */
+  const measure = async (build: 'base' | 'head', name: string) => {
+    // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
+    await install(variants[build].profile, `${name}-profile.zip`);
+    await run(launch);
+    const bsprofPath = path.join(o.outDir, `${name}.bsprof`);
+    let profEnded: number | undefined;
+    const capture = profile(bsprofPath).finally(() => {
+      profEnded = now();
+    });
+    capture.catch(() => {});
+    let flowEnded: number;
+    let sceneAt: number;
+    try {
+      await waitForScene();
+      sceneAt = now();
+      await run(flow);
+      flowEnded = now();
+    } finally {
+      await capture.catch(() => {}); // never leave the capture streaming behind a failure
+    }
+    await capture;
+    if (profEnded === undefined || profEnded < flowEnded) {
+      // A flow longer than the profile fails the same way every time: no retry for that.
+      if (flowEnded - sceneAt >= profileSeconds * 1000) {
+        throw new RunnerError('bad_input', `the flow alone takes ${Math.round((flowEnded - sceneAt) / 1000)} s: raise profileSeconds (now ${profileSeconds})`);
+      }
+      throw new RunnerError('profile_too_short', `the scene came up too late for the ${profileSeconds} s profile to cover the flow`);
+    }
+
+    // Resource Monitor: the plain install, with the flow looping until the session is saved.
+    await install(variants[build].plain, `${name}-plain.zip`);
+    await run(launch);
+    await waitForScene();
+    const rrmPath = path.join(o.outDir, `${name}.rrm.json`);
+    let endedAt: number | undefined;
+    const session = rrm({ target: o.target, outFile: rrmPath, seconds: rrmSeconds, panels: [...RRM_PANELS], channelId }).finally(() => {
+      endedAt = now();
+    });
+    session.catch(() => {});
+    const fromMs = now();
+    try {
+      // The pause lets timers run between loops, so a flow that never waits can't starve the capture.
+      do {
+        await run(flow);
+        await sleep(100);
+      } while (endedAt === undefined);
+    } finally {
+      await session.catch(() => {}); // never leave a capture running behind a failed flow
+    }
+    const s = await session;
+    const window = { fromMs, toMs: endedAt ?? now() };
+    const file = readOrEmpty(s.path);
+    // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
+    const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
+    const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
+    return { bsprofPath, s, window, metrics, panelCounts };
+  };
+
+  const records: RepeatRecord[] = [];
+  let longestMs = 0;
+  for (let i = 0; i < repeats; i++) {
+    const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
+    for (const build of order) {
+      const name = `${build}-${i + 1}`;
+      const began = now();
+      if (o.deadlineMs !== undefined && began + longestMs > o.deadlineMs) {
+        throw new RunnerError('out_of_time', `${name} would end after the deadline (the longest build and repeat so far took ${Math.round(longestMs / 1000)} s)`);
+      }
+      // A Cloud Device sometimes stalls a launch (no scene, or a scene too late for the profile):
+      // install and try once more, if the deadline leaves room.
+      let m: Awaited<ReturnType<typeof measure>>;
+      for (let attempt = 1; ; attempt++) {
+        const tried = now();
+        try {
+          m = await measure(build, name);
+          break;
+        } catch (e) {
+          const stalled = e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'profile_too_short');
+          if (attempt >= 2 || !stalled) throw e;
+          const needMs = Math.max(longestMs, now() - tried);
+          if (o.deadlineMs !== undefined && now() + needMs > o.deadlineMs) {
+            throw new RunnerError('out_of_time', `${name} stalled (${e.message}) and a second try would end after the deadline`);
+          }
+          log('retry', { build, repeat: i + 1, reason: e.message });
+        }
+      }
+      const { bsprofPath, s, window, metrics, panelCounts } = m;
+      const record: RepeatRecord = { build, repeat: i + 1, bsprofPath, rrmPath: s.path, rrmFlushed: s.flushed, window, metrics, panelCounts };
+      records.push(record);
+      o.onRepeat?.(record);
+      longestMs = Math.max(longestMs, now() - began);
+      log('repeat', { build, repeat: i + 1, flushed: s.flushed, seconds: Math.round((now() - began) / 1000), panelCounts });
+    }
+  }
+
+  const side = (b: 'base' | 'head') => records.filter((r) => r.build === b).map((r) => ({ metrics: r.metrics, panelCounts: r.panelCounts }));
+  const report = buildReport({
+    base: side('base'),
+    head: side('head'),
+    thresholdPct,
+    expected: BSPROF_METRICS,
+    ...(o.rceStartedAtMs === undefined ? {} : { rceMinutes: Math.round((now() - o.rceStartedAtMs) / 600) / 100 }),
+  });
+  return { report, repeats: records };
+}

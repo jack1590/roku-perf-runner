@@ -1,0 +1,338 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { channelVariants, compareBuilds, type CompareBuildsOptions } from '../src/compare.js';
+import { rrmMetrics, rrmPanelCounts } from '../src/metrics.js';
+import { RunnerError } from '../src/errors.js';
+
+const fixture = (f: string) => new URL(`../../test/fixtures/${f}`, import.meta.url);
+const BSPROF = fixture('smoke.bsprof');
+const RRM = fixture('smoke-rrm.json');
+// The fixture session's first sample time, and a time after its last sample.
+const T0 = 1796388353156;
+const T_END = T0 + 70_000;
+
+const zipOf = (manifest: string) =>
+  Buffer.from(zipSync({ manifest: strToU8(manifest), 'source/main.brs': strToU8('sub main()\nend sub\n') }));
+const manifestOf = (zip: Buffer) => strFromU8(unzipSync(new Uint8Array(zip)).manifest);
+const CHANNEL = zipOf('title=fixture\nmajor_version=1\n');
+
+/** A device whose scene is up after `sceneAfter` root polls. Records installs and ECP posts. */
+function fakeDevice(sceneAfter = 0) {
+  const calls: string[] = [];
+  let polls = 0;
+  return {
+    calls,
+    device: {
+      keypress: async (k: string) => void calls.push(`key ${k}`),
+      ecp: async (p: string, method?: 'GET' | 'POST') => {
+        if (method === 'POST') {
+          calls.push(`post ${p}`);
+          return '';
+        }
+        if (p === 'query/active-app') return '<active-app><app id="dev" type="appl">F</app></active-app>';
+        if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${polls++ >= sceneAfter ? 2 : 0}"></Root_Nodes></sgnodes>`;
+        return '';
+      },
+      install: async (zip: Buffer) => void calls.push(`install ${manifestOf(zip).includes('bsprof_enable=1') ? 'profile' : 'plain'}`),
+      deleteDevChannel: async () => void calls.push('delete'),
+    },
+  };
+}
+
+/** Options with fake captures that copy the real fixtures; the head build's CPU samples are doubled. */
+function options(over: Partial<CompareBuildsOptions> = {}) {
+  const outDir = mkdtempSync(path.join(tmpdir(), 'rpr-cmp-'));
+  const { device, calls } = fakeDevice();
+  let t = T0 - 5_000;
+  const opts: CompareBuildsOptions = {
+    device,
+    target: { host: '127.0.0.1', devPassword: 'x' } as never,
+    base: CHANNEL,
+    head: CHANNEL,
+    flow: { name: 'browse', steps: [{ press: 'Down' }] },
+    outDir,
+    repeats: 2,
+    now: () => t,
+    capture: {
+      bsprof: async (o) => {
+        copyFileSync(BSPROF, o.out);
+        return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
+      },
+      rrm: async (o) => {
+        t = T0 - 5_000; // each capture starts before the session's first sample
+        await new Promise((r) => setTimeout(r, 20));
+        const j = JSON.parse(readFileSync(RRM, 'utf8'));
+        if (o.outFile.includes('head')) for (const s of j.session.live.channel_cpu_usage) s.total *= 2;
+        writeFileSync(o.outFile, JSON.stringify(j));
+        t = T_END;
+        return { path: o.outFile, bytes: 1, flushed: true } as never;
+      },
+    },
+    ...over,
+  };
+  return { opts, calls };
+}
+
+test('channelVariants: one manifest with the profiler keys, one with none; other files unchanged', () => {
+  const v = channelVariants(zipOf('title=x\nbsprof_enable=0\nbsprof_sample_ratio=0.5\n'));
+  const prof = manifestOf(v.profile);
+  assert.equal(prof.match(/^bsprof_enable=1$/gm)?.length, 1);
+  assert.match(prof, /^bsprof_data_dest=network$/m);
+  assert.doesNotMatch(manifestOf(v.plain), /bsprof_/);
+  assert.match(manifestOf(v.plain), /^title=x$/m);
+  assert.equal(strFromU8(unzipSync(new Uint8Array(v.plain))['source/main.brs']), 'sub main()\nend sub\n');
+});
+
+test('channelVariants refuses a zip without a root manifest, and garbage', () => {
+  const noManifest = Buffer.from(zipSync({ 'source/main.brs': strToU8('x') }));
+  for (const z of [noManifest, Buffer.from('not a zip')]) {
+    assert.throws(() => channelVariants(z), (e) => e instanceof RunnerError && e.code === 'bad_input');
+  }
+});
+
+test('compareBuilds: ABBA order, profile then Resource Monitor per build, and an A/A report that passes', async () => {
+  const { opts, calls } = options({ head: CHANNEL, flow: { name: 'browse', steps: [{ press: 'Down' }] } });
+  // Same captures on both sides: undo the head CPU doubling for an A/A.
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = (o) => rrm({ ...o, outFile: o.outFile.replace('head', 'hd') }).then((r) => {
+    copyFileSync(r.path, o.outFile);
+    return { ...r, path: o.outFile };
+  });
+  const { report, repeats } = await compareBuilds(opts);
+  assert.deepEqual(repeats.map((r) => `${r.build}${r.repeat}`), ['base1', 'head1', 'head2', 'base2']);
+  assert.deepEqual(calls.filter((c) => c.startsWith('install')), Array(4).fill(['install profile', 'install plain']).flat());
+  assert.equal(report.ok, true, JSON.stringify(report.missing));
+  assert.ok(report.rows.length >= 19);
+  assert.ok(report.rows.every((r) => r.verdict === 'same'));
+  assert.equal(calls.filter((c) => c === 'post launch/dev').length, 8);
+});
+
+test('compareBuilds: the window runs from the first loop to the end of the capture', async () => {
+  const { opts } = options({ repeats: 1 });
+  const { repeats } = await compareBuilds(opts);
+  const r = repeats.find((x) => x.build === 'base')!;
+  assert.deepEqual(r.window, { fromMs: T0 - 5_000, toMs: T_END });
+  const session = readFileSync(r.rrmPath);
+  assert.deepEqual(r.panelCounts, rrmPanelCounts(session, r.window));
+  assert.equal(r.metrics.rrm_cpu_pct_peak, rrmMetrics(session, r.window).rrm_cpu_pct_peak);
+  assert.equal(r.metrics.bsprof_cpu_us, 70924);
+});
+
+test('compareBuilds: a head build that uses more CPU is worse', async () => {
+  const { opts } = options();
+  const { report } = await compareBuilds(opts);
+  assert.equal(report.ok, false);
+  const verdict = (m: string) => report.rows.find((r) => r.metric === m)?.verdict;
+  assert.equal(verdict('rrm_cpu_pct_peak'), 'worse');
+  assert.equal(verdict('bsprof_cpu_us'), 'same');
+});
+
+test('compareBuilds: a broken profile and a capture outside the window fail closed', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.capture!.bsprof = async (o) => {
+    writeFileSync(o.out, 'garbage');
+    return { path: o.out, bytes: 7, endedBy: 'device', homeStatus: 200 } as never;
+  };
+  opts.now = () => 1; // every window ends before the session's samples
+  const { report } = await compareBuilds(opts);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('bsprof_cpu_us'));
+  assert.ok(report.missing.includes('rrm_memory_used_bytes_peak'));
+});
+
+test('compareBuilds: a scene that never comes up throws scene_timeout', async () => {
+  const { opts } = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
+  opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
+});
+
+test('compareBuilds: a failing flow throws flow_failed', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.device = { ...opts.device, keypress: async () => { throw new Error('device gone'); } };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /device gone/.test(e.message));
+});
+
+test('compareBuilds refuses bad options before touching the device', async () => {
+  for (const over of [
+    { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
+    { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
+  ]) {
+    const { opts, calls } = options(over as never);
+    await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('channelVariants handles CRLF and a BOM, and refuses an oversized zip or one that unzips too big', () => {
+  const v = channelVariants(zipOf('﻿title=x\r\nbsprof_enable=0\r\nmajor_version=1\r\n'));
+  assert.doesNotMatch(manifestOf(v.plain), /bsprof_/);
+  assert.match(manifestOf(v.plain), /^major_version=1$/m);
+  assert.equal(manifestOf(v.profile).match(/^bsprof_enable=1$/gm)?.length, 1);
+  const small = { zipBytes: 4096, unzippedBytes: 1000 };
+  assert.throws(() => channelVariants(Buffer.alloc(4097), small), (e) => e instanceof RunnerError && /at most/.test(e.message));
+  const bomb = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'big.bin': new Uint8Array(1001) }));
+  assert.throws(() => channelVariants(bomb, small), (e) => e instanceof RunnerError && /unzips to more/.test(e.message));
+});
+
+test('compareBuilds: a flow that outlasts the profile throws profile_too_short', async () => {
+  const { opts } = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 50 }] } });
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'profile_too_short');
+});
+
+test('compareBuilds retries a profile that answers HTTP 503', async () => {
+  const { opts } = options({ repeats: 1 });
+  const real = opts.capture!.bsprof!;
+  let calls = 0;
+  opts.capture!.bsprof = async (o) => {
+    if (++calls <= 2) throw new Error('profiler stream answered HTTP 503');
+    return real(o);
+  };
+  const { repeats } = await compareBuilds(opts);
+  assert.equal(calls, 4); // base: two 503s and a success; head: one success
+  assert.equal(repeats.length, 2);
+});
+
+test('compareBuilds waits for a running capture before it throws', async () => {
+  // Profile phase: the flow fails while the profile still streams.
+  const a = options({ repeats: 1 });
+  let profileDone = false;
+  a.opts.capture!.bsprof = async (o) => {
+    await new Promise((r) => setTimeout(r, 50));
+    profileDone = true;
+    copyFileSync(BSPROF, o.out);
+    return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
+  };
+  a.opts.device = { ...a.opts.device, keypress: async () => { throw new Error('gone'); } };
+  await assert.rejects(compareBuilds(a.opts), (e) => e instanceof RunnerError && e.code === 'flow_failed');
+  assert.equal(profileDone, true);
+
+  // Resource Monitor phase: the flow fails inside the loop.
+  const b = options({ repeats: 1 });
+  let presses = 0;
+  let sessionDone = false;
+  const rrm = b.opts.capture!.rrm!;
+  b.opts.capture!.rrm = (o) => rrm(o).finally(() => (sessionDone = true));
+  b.opts.device = { ...b.opts.device, keypress: async () => { if (++presses > 1) throw new Error('gone'); } };
+  await assert.rejects(compareBuilds(b.opts), (e) => e instanceof RunnerError && e.code === 'flow_failed');
+  assert.equal(sessionDone, true);
+});
+
+test('compareBuilds: an unflushed session gives no Resource Monitor metrics, so the report fails', async () => {
+  const { opts } = options({ repeats: 1 });
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = (o) => rrm(o).then((r) => ({ ...r, flushed: false }));
+  const { report, repeats } = await compareBuilds(opts);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('rrm_cpu_pct_peak'));
+  assert.ok(repeats.every((r) => Object.values(r.panelCounts).every((n) => n === 0) && r.rrmFlushed === false));
+});
+
+test('compareBuilds hands over each repeat as it ends, and stops before a deadline', async () => {
+  const seen: string[] = [];
+  const { opts } = options({ onRepeat: (r) => seen.push(`${r.build}${r.repeat}`) });
+  await compareBuilds(opts);
+  assert.deepEqual(seen, ['base1', 'head1', 'head2', 'base2']);
+
+  const late = options({ now: Date.now, deadlineMs: Date.now() - 1, onRepeat: () => assert.fail('nothing should run') });
+  await assert.rejects(compareBuilds(late.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
+});
+
+test('compareBuilds: captures that wrote no file fail the report closed', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.capture!.bsprof = async (o) => ({ path: o.out, bytes: 0, endedBy: 'device', homeStatus: 200 }) as never;
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = (o) => rrm(o).then((r) => ({ ...r, path: `${o.outFile}.never-written` }));
+  const { report } = await compareBuilds(opts);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('bsprof_cpu_us') && report.missing.includes('rrm_cpu_pct_peak'));
+});
+
+test('compareBuilds deletes the old channel before every install', async () => {
+  const { opts, calls } = options({ repeats: 1 });
+  await compareBuilds(opts);
+  const seq = calls.filter((c) => c === 'delete' || c.startsWith('install'));
+  const oneBuild = ['delete', 'install profile', 'delete', 'install plain'];
+  assert.deepEqual(seq, [...oneBuild, ...oneBuild]);
+});
+
+test('compareBuilds stops before a build and repeat that the longest one so far says would overrun', async () => {
+  const seen: string[] = [];
+  const { opts, calls } = options({ now: Date.now, onRepeat: (r) => seen.push(`${r.build}${r.repeat}`) });
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = async (o) => {
+    await new Promise((r) => setTimeout(r, 300));
+    return rrm(o);
+  };
+  opts.deadlineMs = Date.now() + 250; // the first starts in time; it takes over 300 ms, so the second can't fit
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
+  assert.deepEqual(seen, ['base1']);
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 2);
+});
+
+test('compareBuilds treats an oversized capture file as no capture', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.capture!.bsprof = async (o) => {
+    writeFileSync(o.out, '');
+    truncateSync(o.out, 64 * 1024 * 1024 + 1); // sparse: no memory or disk used
+    return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
+  };
+  const { report } = await compareBuilds(opts);
+  assert.ok(report.missing.includes('bsprof_cpu_us'));
+});
+
+test('compareBuilds installs and tries once more when the scene never comes up, then gives up', async () => {
+  // The scene shows only from the second launch on.
+  const once = options({ repeats: 1, sceneTimeoutMs: 300 });
+  let launches = 0;
+  const ecp = once.opts.device.ecp;
+  once.opts.device = {
+    ...once.opts.device,
+    ecp: async (p: string, method?: 'GET' | 'POST') => {
+      if (method === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches > 1 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return ecp(p, method);
+    },
+  };
+  const events: string[] = [];
+  once.opts.log = (e) => events.push(e);
+  const { repeats } = await compareBuilds(once.opts);
+  assert.equal(repeats.length, 2);
+  assert.deepEqual(events.filter((e) => e === 'retry'), ['retry']);
+
+  const never = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
+  never.opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(never.opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
+});
+
+test('compareBuilds retries a profile cut short once, and not past the deadline', async () => {
+  const late = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 50 }] } });
+  let tries = 0;
+  const real = late.opts.capture!.bsprof!;
+  late.opts.capture!.bsprof = async (o) => {
+    tries++;
+    if (tries === 1) return real(o); // ends at once: the flow outlasts it
+    await new Promise((r) => setTimeout(r, 100));
+    return real(o);
+  };
+  const { repeats } = await compareBuilds(late.opts);
+  assert.equal(repeats.length, 2);
+  assert.equal(tries, 3);
+
+  const tight = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
+  tight.opts.device = fakeDevice(1_000_000).device;
+  tight.opts.deadlineMs = Date.now() + 250; // room for the first try, not for a second
+  await assert.rejects(compareBuilds(tight.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
+});
+
+test('compareBuilds does not retry a flow that is longer than the profile', async () => {
+  const { opts } = options({ repeats: 1, now: Date.now, profileSeconds: 1, flow: { name: 'long', steps: [{ wait: 1100 }] } });
+  let tries = 0;
+  const real = opts.capture!.bsprof!;
+  opts.capture!.bsprof = (o) => (tries++, real(o));
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'bad_input' && /flow alone/.test(e.message));
+  assert.equal(tries, 1);
+});

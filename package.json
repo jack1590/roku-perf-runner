@@ -23,6 +23,7 @@
     "test": "npm run build:test && node --test \"dist-test/test/*.test.js\"",
     "lint": "tsc --noEmit -p tsconfig.test.json",
     "live": "npm run build && node scripts/live-smoke.mjs",
+    "live:compare": "npm run build && node scripts/live-compare.mjs",
     "prepublishOnly": "npm run build && npm test"
   },
   "engines": {
@@ -43,11 +44,12 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "roku-perf": "^0.3.1",
     "roku-rce": "^1.0.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "bsprof-cli": "^1.0.0"
+    "bsprof-cli": "^1.0.0",
+    "fflate": "^0.8.3",
+    "roku-perf": "^0.3.1"
   }
 }

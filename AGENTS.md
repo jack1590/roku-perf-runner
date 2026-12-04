@@ -15,13 +15,14 @@ roku-perf-runner is a TypeScript library that runs scripted flows on a Roku app 
 src/
   index.ts        public exports
   flow.ts         Flow and Step types, runFlow() over a Device (keys, waits, ECP probes)
-  ecp.ts          tiny readers for ECP XML answers (active app, media player state)
+  ecp.ts          tiny readers for ECP XML answers (active app, media player state, scene root count)
   stats.ts        median() and compare(): per-metric verdicts
-  errors.ts       RunnerError (bad_flow, bad_input)
+  errors.ts       RunnerError (bad_flow, bad_input, flow_failed, scene_timeout, profile_too_short, out_of_time)
   metrics.ts      bsprofMetrics(), rrmMetrics(), rrmPanelCounts(): compare() samples from a .bsprof or an RRM session
   report.ts       buildReport(), reportMarkdown(): the verdict over repeats of two builds
+  compare.ts      compareBuilds(): drives one device through both builds' repeats; channelVariants()
 test/             node:test suites; fixtures/channel is a minimal dev channel for live runs
-scripts/          live-smoke.mjs: starts one RCE Run, runs a flow, captures, always stops
+scripts/          rce-run.mjs: one RCE Run that always stops; fixture-zip.mjs; live-smoke.mjs and live-compare.mjs (aa|ab) use both
 docs/             ROADMAP.md, superpowers/plans/
 ```
 
@@ -55,14 +56,15 @@ npm ci
 npm run build          # tsc -> dist/
 npm test               # tsc -p tsconfig.test.json, then node --test
 npm run lint           # type check of src and tests (no formatter, like roku-perf)
-npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Needs RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT
+npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed, cap 15 min). Needs RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT
+npm run live:compare -- aa|ab  # scripts/live-compare.mjs: STARTS AN RCE RUN (billed, cap 25 min). Same variables
 ```
 
 ## Rules
 
 - **Untrusted input:** ECP XML answers, Resource Monitor session files, `.bsprof` files, flow files a caller passes, and RCE API answers. Readers never throw on garbage and never loop on a count the input claims; each new reader gets a test with garbage, truncated input and inflated counts.
 - **RCE token:** only roku-rce and roku-perf send it, after their `assertTokenUrl` checks. Never put it on a command line, in a log, an artifact or an error message.
-- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual only: `workflow_dispatch`, or the owner adding the `run-live` label to a same-repo PR (each labeling starts one Run). Ask the owner before anything that starts more Runs.
+- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live`, `npm run live:compare` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual only: `workflow_dispatch`, or the owner adding the `run-live` label to a same-repo PR (each labeling starts one Run). Ask the owner before anything that starts more Runs.
 - **No exhaustion payloads:** never write or quote CPU- or memory-exhaustion inputs. Use work counters on small N.
 - **Downloaded artifacts are untrusted:** each goes in its own empty directory and is never executed. Python that reads them runs with `-I`.
 - **Dependencies:** check the stdlib and the existing dependencies first. A new one needs a reason in the PR.

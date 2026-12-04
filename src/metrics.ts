@@ -46,6 +46,8 @@ const renderMedian = (xs: number[]): number => {
 type Stat = 'median' | 'renderMedian' | 'peak' | 'mean';
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const groupSum = (s: Sample, field: string): number | undefined => {
+  // A sample with no `groups` is an idle one (no value); `groups` that is not a list is broken.
+  if (s.groups === undefined || s.groups === null) return undefined;
   if (!Array.isArray(s.groups)) return NaN;
   let total = 0;
   for (const g of s.groups) {

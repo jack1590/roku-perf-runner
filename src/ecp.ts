@@ -2,6 +2,7 @@
 const MAX_XML = 64 * 1024;
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 const STATE = /^[a-z]{1,16}$/;
+const COUNT = /^\d{1,6}$/;
 
 /**
  * The value of `name` in the first complete `<tag ...>` that has it, if it is `safe`. One pass:
@@ -33,4 +34,10 @@ export function activeAppId(xml: string): string | undefined {
 /** The `state` of `query/media-player`: `play`, `pause`, `buffer`, `close`, … */
 export function mediaState(xml: string): string | undefined {
   return attr(xml, 'player', 'state', STATE);
+}
+
+/** The `node-count` of `query/sgnodes/roots`: above 0 once the channel's scene exists. */
+export function sceneRootCount(xml: string): number | undefined {
+  const v = attr(xml, 'Root_Nodes', 'node-count', COUNT);
+  return v === undefined ? undefined : Number(v);
 }
