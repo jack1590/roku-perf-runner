@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { channelVariants, compareBuilds } from './compare.js';
@@ -28,10 +28,25 @@ export interface CliDeps {
 
 const DEFAULTS: CliDeps = { runOnRce, compareBuilds, log: (line) => console.error(line), print: (text) => console.log(text) };
 
-/** Reads a file the caller names, after checking its size: a wrong path must not fill memory. */
+/**
+ * Reads at most `max` bytes of a regular file the caller names: a wrong path (a FIFO, a device, a
+ * file that grows) must not fill memory.
+ */
 const readCapped = (p: string, max: number, name: string) => {
-  if (statSync(p).size > max) throw new Error(`${name} is over ${max} bytes`);
-  return readFileSync(p);
+  const fd = openSync(p, 'r');
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new Error(`${name} is not a regular file`);
+    if (st.size > max) throw new Error(`${name} is over ${max} bytes`);
+    // One byte more than the size says: if it fills, the file grew while we read it.
+    const buf = Buffer.alloc(st.size + 1);
+    let n = 0;
+    for (let got; n < buf.length && (got = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += got;
+    if (n > st.size) throw new Error(`${name} changed while it was read`);
+    return buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
 };
 
 const whole = (v: string | undefined, name: string, def: number, lo: number, hi: number) => {

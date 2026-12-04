@@ -159,3 +159,10 @@ test('cli: an oversized flow file is refused before it is read', async () => {
   assert.equal(await main(s.args(), s.env, s.deps), 2);
   assert.ok(s.lines.some((l) => /--flow is over/.test(l)));
 });
+
+test('cli: a path that is not a regular file is refused before any Run', async () => {
+  const s = setup();
+  const args = s.args();
+  args[args.indexOf('--flow') + 1] = s.dir; // a folder
+  assert.equal(await main(args, s.env, s.deps), 2);
+});
