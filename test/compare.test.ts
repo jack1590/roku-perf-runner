@@ -702,7 +702,7 @@ test('compareBuilds warm-up logs a Home press that fails, then still relaunches'
   };
   const events: [string, Record<string, unknown>][] = [];
   opts.log = (e, d) => events.push([e, d]);
-  await compareBuilds(opts).catch(() => {});
+  await compareBuilds(opts);
   assert.ok(events.some(([e, d]) => e === 'warm-up home failed' && /key refused/.test(String(d.error))));
   assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
 });
