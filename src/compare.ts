@@ -194,8 +194,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     });
     capture.catch(() => {});
     let flowEnded: number;
+    let sceneAt: number;
     try {
       await waitForScene();
+      sceneAt = now();
       await run(flow);
       flowEnded = now();
     } finally {
@@ -203,7 +205,11 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     }
     await capture;
     if (profEnded === undefined || profEnded < flowEnded) {
-      throw new RunnerError('profile_too_short', `the profile ended before the flow did: raise profileSeconds (now ${profileSeconds})`);
+      // A flow longer than the profile fails the same way every time: no retry for that.
+      if (flowEnded - sceneAt >= profileSeconds * 1000) {
+        throw new RunnerError('bad_input', `the flow alone takes ${Math.round((flowEnded - sceneAt) / 1000)} s: raise profileSeconds (now ${profileSeconds})`);
+      }
+      throw new RunnerError('profile_too_short', `the scene came up too late for the ${profileSeconds} s profile to cover the flow`);
     }
 
     // Resource Monitor: the plain install, with the flow looping until the session is saved.

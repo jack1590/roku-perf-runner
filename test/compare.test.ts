@@ -327,3 +327,12 @@ test('compareBuilds retries a profile cut short once, and not past the deadline'
   tight.opts.deadlineMs = Date.now() + 250; // room for the first try, not for a second
   await assert.rejects(compareBuilds(tight.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
 });
+
+test('compareBuilds does not retry a flow that is longer than the profile', async () => {
+  const { opts } = options({ repeats: 1, now: Date.now, profileSeconds: 1, flow: { name: 'long', steps: [{ wait: 1100 }] } });
+  let tries = 0;
+  const real = opts.capture!.bsprof!;
+  opts.capture!.bsprof = (o) => (tries++, real(o));
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'bad_input' && /flow alone/.test(e.message));
+  assert.equal(tries, 1);
+});
