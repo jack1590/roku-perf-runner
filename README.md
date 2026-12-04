@@ -54,6 +54,33 @@ bsprofMetrics(readFileSync('out/smoke.bsprof'));
 
 The totals of a `.bsprof` from roku-perf's `captureBsprof`: CPU time in µs, calls, and memory. A file that is not a complete profile gives `{}`: it was cut short, never closed by the device, or has parse errors. `compare` then lists its metrics as `missing`. To compare builds, collect one `bsprofMetrics` result per repeat into arrays per metric.
 
+## Metrics from a Resource Monitor session
+
+```js
+import { readFileSync } from 'node:fs';
+import { rrmMetrics, HIGHER_IS_BETTER } from 'roku-perf-runner';
+
+rrmMetrics(readFileSync('out/smoke-rrm.json'));
+// { rrm_memory_used_bytes_median: 49057792, rrm_memory_used_bytes_peak: 54018048, rrm_cpu_pct_peak: 4.5,
+//   rrm_texture_bytes_peak: 19869696, rrm_nodes_peak: 3, rrm_fps_median: 0, rrm_rendezvous_count: 1, … }
+```
+
+Reads the session file from roku-perf's `captureResourceMonitor`. Each panel gives its median, its peak, or its total over the session:
+
+| Metric | Panel | Unit |
+|---|---|---|
+| `rrm_memory_used_bytes_median`, `_peak` | memory, `used` | bytes |
+| `rrm_memory_anon_bytes_peak` | memory, `anon` | bytes |
+| `rrm_cpu_pct_median`, `_peak` | cpu, `total` | % |
+| `rrm_texture_bytes_peak` | graphics_memory, `texture` | bytes |
+| `rrm_nodes_peak`, `rrm_nodes_bytes_peak` | scenegraph_nodes | nodes, bytes |
+| `rrm_fps_median` | frame_rate | frames/s |
+| `rrm_registry_bytes_peak` | registry_usage | bytes |
+| `rrm_rendezvous_count`, `rrm_rendezvous_time` | sgrendezvous, total | count, as reported |
+| `rrm_bs_objects_peak`, `rrm_bs_objects_bytes_peak` | object_byte_count, all groups | objects, bytes |
+
+Samples with no value are left out. A panel that is missing or holds a value that is not a number gives no metrics, so `compare` lists them as `missing`. Medians cover the whole session, including any time before the app's scene is up. Pass `HIGHER_IS_BETTER` to `compare` as `higherIsBetter`.
+
 ## Compare
 
 ```js

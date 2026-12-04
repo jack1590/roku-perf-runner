@@ -1,4 +1,5 @@
 import { analyzeCpu, analyzeMemory, buildHeaderInfo, buildParseStats, parseBsprof } from 'bsprof-cli';
+import { median } from './stats.js';
 
 /** One number per metric name, from one capture. `compare()` takes arrays of these per build. */
 export type Metrics = Record<string, number>;
@@ -25,4 +26,80 @@ export function bsprofMetrics(buf: Buffer): Metrics {
   } catch {
     return {};
   }
+}
+
+/** Metrics where a bigger number is better. Pass to `compare()` as `higherIsBetter`. */
+export const HIGHER_IS_BETTER: readonly string[] = ['rrm_fps_median'];
+
+// A one-hour session is about 3 MB and 3,600 samples per series. Anything far past that is not ours.
+const MAX_JSON_BYTES = 64 * 1024 * 1024;
+const MAX_SAMPLES = 86_400;
+
+type Sample = Record<string, unknown>;
+type Stat = 'median' | 'peak' | 'sum';
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const groupSum = (s: Sample, field: string): number | undefined => {
+  if (!Array.isArray(s.groups)) return undefined;
+  let total = 0;
+  for (const g of s.groups) {
+    const v = num(g?.[field]);
+    if (v === undefined) return NaN; // a broken group makes the whole sample bad, not empty
+    total += v;
+  }
+  return total;
+};
+
+// [metric prefix, `session.live` key, value of one sample, stats]. Stat names end the metric name,
+// except `sum`, which is a total over the session.
+const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown, readonly Stat[]]> = [
+  ['rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
+  ['rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
+  ['rrm_cpu_pct', 'channel_cpu_usage', (s) => s.total, ['median', 'peak']],
+  ['rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
+  ['rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
+  ['rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
+  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['median']],
+  ['rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
+  ['rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['sum']],
+  ['rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['sum']],
+  ['rrm_bs_objects', 'bs_objects', (s) => groupSum(s, 'objects_count'), ['peak']],
+  ['rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
+];
+
+/**
+ * Median, peak or total per panel of a Roku Resource Monitor session file. Samples with no value
+ * (the panel reports `null` while idle) are left out. A series that is missing, not an array, too
+ * long, or holds a sample with a value that is not a number is skipped, so `compare()` lists its
+ * metrics as missing. Medians cover the whole session, including any time before the app's scene.
+ */
+export function rrmMetrics(buf: Buffer): Metrics {
+  let live: unknown;
+  try {
+    if (buf.length > MAX_JSON_BYTES) return {};
+    live = JSON.parse(buf.toString('utf8'))?.session?.live;
+  } catch {
+    return {};
+  }
+  if (typeof live !== 'object' || live === null || Array.isArray(live)) return {};
+  const out: Metrics = {};
+  for (const [name, key, pick, stats] of RRM_SERIES) {
+    const series = Object.hasOwn(live, key) ? (live as Record<string, unknown>)[key] : undefined;
+    if (!Array.isArray(series) || series.length > MAX_SAMPLES) continue;
+    const values: number[] = [];
+    let bad = false;
+    for (const s of series) {
+      const raw = typeof s === 'object' && s !== null ? pick(s as Sample) : 'bad';
+      if (raw === null || raw === undefined) continue;
+      const v = num(raw);
+      if (v === undefined) { bad = true; break; }
+      values.push(v);
+    }
+    if (bad || values.length === 0) continue;
+    for (const stat of stats) {
+      if (stat === 'median') out[`${name}_median`] = median(values);
+      else if (stat === 'peak') out[`${name}_peak`] = values.reduce((a, b) => Math.max(a, b));
+      else out[name] = values.reduce((a, b) => a + b, 0);
+    }
+  }
+  return out;
 }
