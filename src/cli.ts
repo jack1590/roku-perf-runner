@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { channelVariants, compareBuilds } from './compare.js';
+import { channelVariants, compareBuilds, typicalTryMs } from './compare.js';
 import { errorText } from './errors.js';
 import { validateFlow } from './flow.js';
 import { runOnRce } from './rce-run.js';
@@ -107,10 +107,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // 10: one repeat of both builds (about 4 min), the boot, and the 2 min margin before the cap.
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
-    // At least one repeat of both builds must fit the Run (about 2 × (profile + 120 s: the Resource
-    // Monitor session, installs and launches), after about 2 min to boot, 1 min to warm up, and the
-    // 2 min margin).
-    const needS = 2 * (opts.profileSeconds + 120) + 300;
+    // At least one repeat of both builds must fit the Run: about 2 min to boot, 1 min to warm up, two
+    // builds and repeats (`typicalTryMs`), and the 2 min margin before the cap.
+    const needS = 120 + 60 + (2 * typicalTryMs(opts.profileSeconds)) / 1000 + 120;
     if (needS > opts.maxMinutes * 60) throw new Error(`--max-minutes ${opts.maxMinutes} is too short for one repeat with --profile-seconds ${opts.profileSeconds} (needs about ${Math.ceil(needS / 60)} min)`);
     // A wrong artifact must fail here, not after a billed Run has booted.
     channelVariants(opts.base);

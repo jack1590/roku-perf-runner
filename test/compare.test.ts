@@ -593,3 +593,9 @@ test('compareBuilds: a scene_timeout comes even when the active-app query hangs;
   late.opts.deadlineMs = Date.now() + 60_000; // the warm-up fits; a whole build and repeat (minutes) doesn't
   await assert.rejects(compareBuilds(late.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /warm-up/.test(e.message));
 });
+
+test('typicalTryMs: about 3 minutes with the defaults', async () => {
+  const { typicalTryMs } = await import('../src/compare.js');
+  assert.equal(typicalTryMs(), 170_000);
+  assert.equal(typicalTryMs(40, 20), 180_000);
+});

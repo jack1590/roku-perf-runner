@@ -64,8 +64,9 @@ export interface CompareBuildsOptions {
    */
   warmUpMs?: number;
   /**
-   * Epoch ms to finish by, such as the Run's cap less a margin. Before each build and repeat, the
-   * comparison throws `out_of_time` if the longest one so far would overrun it.
+   * Epoch ms to finish by, such as the Run's cap less a margin. `compareBuilds` throws `out_of_time`
+   * after a warm-up that leaves less than `typicalTryMs()`, and before each build and repeat that the
+   * longest one so far (or, before a retry, a whole one with stalls) says would overrun it.
    */
   deadlineMs?: number;
   /** Called with each build and repeat as it completes, so a later failure keeps what was measured. */
@@ -149,6 +150,15 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
     at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   return byKey;
+}
+
+/**
+ * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
+ * session with its wait for a flush (up to 60 s after `rrmSeconds`), and 60 s for two installs and
+ * two launches. The CLI sizes its minimum Run with it, and `compareBuilds` checks it after the warm-up.
+ */
+export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
+  return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
 }
 
 /**
@@ -261,10 +271,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
   // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything.
-  const probe = async (path: string) => {
+  const probe = async (ecpPath: string) => {
     let timer: NodeJS.Timeout | undefined;
     const answer = await Promise.race([
-      o.device.ecp(path).catch(() => ''),
+      o.device.ecp(ecpPath).catch(() => ''),
       new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
     ]);
     clearTimeout(timer);
@@ -370,7 +380,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const tookMs = await waitForScene(warmUpMs);
     log('warm-up', { seconds: Math.round(tookMs / 1000) });
     // A slow warm-up must not leave the first repeat too little time: it would only end cut off.
-    if (o.deadlineMs !== undefined && now() + fullTryMs > o.deadlineMs) {
+    if (o.deadlineMs !== undefined && now() + typicalTryMs(profileSeconds, rrmSeconds) > o.deadlineMs) {
       throw new RunnerError('out_of_time', `the warm-up took ${Math.round(tookMs / 1000)} s and a whole build and repeat no longer fits before the deadline`);
     }
   }

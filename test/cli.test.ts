@@ -80,7 +80,7 @@ test('cli: bad arguments exit 2 before any Run', async () => {
     [['compare', '--bogus']],
   ];
   const s = setup();
-  cases.push([s.args('--repeats', 'two')], [s.args('--repeats', '0x3')], [s.args('--repeats', '1e0')], [s.args('--max-minutes', ' 12 ')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args('--max-minutes', '10', '--profile-seconds', '600')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
+  cases.push([s.args('--repeats', 'two')], [s.args('--repeats', '0x3')], [s.args('--repeats', '1e0')], [s.args('--max-minutes', ' 12 ')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args('--max-minutes', '10')], [s.args('--max-minutes', '10', '--profile-seconds', '600')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
   for (const [argv, env] of cases) {
     let ran = false;
     const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
