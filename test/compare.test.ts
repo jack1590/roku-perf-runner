@@ -654,3 +654,31 @@ test('compareBuilds warm-up: a no-scene device with a frozen clock still ends, a
   assert.ok(events.some(([e, d]) => e === 'warm-up retry' && /launch refused/.test(String(d.reason))));
   assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
 });
+
+test('compareBuilds warm-up: a launch that always fails stops after 2 retries with flow_failed', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 60_000, sceneTimeoutMs: 300 });
+  const dev = fakeDevice(0).device;
+  let posts = 0;
+  opts.device = {
+    ...dev,
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') {
+        posts++;
+        throw new Error('launch forbidden');
+      }
+      return dev.ecp(p, m);
+    },
+  };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /launch forbidden/.test(e.message));
+  assert.equal(posts, 3);
+});
+
+test('compareBuilds warms up by default', async () => {
+  const { opts, calls } = options({ repeats: 1 });
+  delete (opts as { warmUpMs?: number }).warmUpMs;
+  const events: string[] = [];
+  opts.log = (e) => events.push(e);
+  await compareBuilds(opts);
+  assert.ok(events.includes('warm-up'));
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 5);
+});

@@ -393,6 +393,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - keepMs;
     const budgetMs = Math.max(1, Math.min(warmUpMs, roomMs));
     let launches = 0;
+    let launchFailures = 0;
     for (;;) {
       launches++;
       try {
@@ -400,9 +401,12 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         await waitForScene(Math.max(1, Math.min(sceneTimeoutMs, budgetMs - (Date.now() - started))));
         break;
       } catch (e) {
-        // A launch whose active-app wait fails is as stuck as one with no scene: Home, then again.
         if (!(e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'flow_failed'))) throw e;
+        // A failed launch step may be boot-time flakiness, but a refused launch or a wrong channel id
+        // fails every time: allow it 2 more tries, then pass the failure on as it is.
+        if (e.code === 'flow_failed' && ++launchFailures > 2) throw e;
         if (Date.now() - started >= budgetMs) {
+          if (e.code === 'flow_failed') throw e;
           if (budgetMs < warmUpMs) {
             throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(budgetMs / 1000)} s by the deadline after ${launches} launches (${e.message})`);
           }
@@ -410,6 +414,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         }
         log('warm-up retry', { launches, reason: e.message });
         await o.device.keypress('Home').catch(() => {});
+        await sleep(1000);
       }
     }
     log('warm-up', { seconds: Math.round((Date.now() - started) / 1000), launches });
