@@ -43,7 +43,7 @@ docs/             ROADMAP.md, superpowers/plans/
 ## Changelog and releases
 
 - `CHANGELOG.md` follows Keep a Changelog, with `## [Unreleased]` on top. Every user-facing PR adds one or two lines (Added, Changed, Fixed, Security). Measured numbers come from CI, never from a local run.
-- A release is cut at each step the PO calls done, like roku-perf and roku-rce: bump `package.json`, move `[Unreleased]` to `## [x.y.z] - date`, tag `vx.y.z`, create a GitHub Release from that CHANGELOG section, then the owner runs `npm publish` (it needs their npm credentials). Versions stay 0.x until v1.0.0.
+- A release is cut at each step the PO calls done, like roku-perf and roku-rce: bump `package.json`, move `[Unreleased]` to `## [x.y.z] - date`, tag `vx.y.z`, create a GitHub Release from that CHANGELOG section, then the owner runs `npm ci && npm publish` from the tag (it needs their npm credentials). Never `--ignore-scripts`: `prepublishOnly` builds `dist/`. `npm pack --dry-run` must list `dist/index.js`. Versions stay 0.x until v1.0.0.
 - Every PO verdict rules on the changelog (is the entry accurate? does the merge complete a release?) and on the README (does the quick start or the example change?).
 
 ## Commands
