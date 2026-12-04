@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.1.0 (M0). Flows and `compare` work; collecting metrics from captures and comparing two builds in one call come in M1 (see `docs/ROADMAP.md`).
+Status: 0.1.x (M0), M1 in progress. Flows, `compare`, profiler metrics and Resource Monitor metrics work. Comparing two builds in one call comes next in M1 (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -42,6 +42,47 @@ const result = await runFlow(rce.instance(device), flow);
 
 The `until` probes use two exported readers you can call on any ECP answer: `activeAppId(xml)` (the app id from `query/active-app`, `undefined` on the Home screen) and `mediaState(xml)` (the `state` from `query/media-player`: `play`, `pause`, `buffer`, `close`, …). Both return `undefined` for garbage.
 
+## Metrics from a profile
+
+```js
+import { readFileSync } from 'node:fs';
+import { bsprofMetrics } from 'roku-perf-runner';
+
+bsprofMetrics(readFileSync('out/smoke.bsprof'));
+// { bsprof_cpu_us: 70924, bsprof_calls: 6, bsprof_alloc_bytes: 148448, bsprof_alloc_count: 1432, bsprof_retained_bytes: 110208 }
+```
+
+The totals of a `.bsprof` from roku-perf's `captureBsprof`: CPU time in µs, calls, and memory. `bsprof_retained_bytes` is allocations minus frees, so it can be negative. A file that is not a complete profile gives `{}`: it was cut short, never closed by the device, or has parse errors. `compare` then lists its metrics as `missing`. To compare builds, collect one `bsprofMetrics` result per repeat into arrays per metric.
+
+## Metrics from a Resource Monitor session
+
+```js
+import { readFileSync } from 'node:fs';
+import { rrmMetrics, HIGHER_IS_BETTER } from 'roku-perf-runner';
+
+rrmMetrics(readFileSync('out/smoke-rrm.json'));
+// { rrm_memory_used_bytes_median: 49057792, rrm_memory_used_bytes_peak: 54018048, rrm_cpu_pct_peak: 4.5,
+//   rrm_texture_bytes_peak: 19869696, rrm_nodes_peak: 3, rrm_fps_median: 10.15, rrm_rendezvous_count: 1, … }
+```
+
+Reads the session file from roku-perf's `captureResourceMonitor`. Each panel gives its median, its peak, or its total over the session:
+
+| Metric | Panel | Unit |
+|---|---|---|
+| `rrm_memory_used_bytes_median`, `_peak` | memory, `used` | bytes |
+| `rrm_memory_anon_bytes_peak` | memory, `anon` | bytes |
+| `rrm_cpu_pct_median`, `_peak` | cpu, `total` | % |
+| `rrm_texture_bytes_peak` | graphics_memory, `texture` | bytes |
+| `rrm_nodes_peak`, `rrm_nodes_bytes_peak` | scenegraph_nodes | nodes, bytes |
+| `rrm_fps_median` | frame_rate | frames/s |
+| `rrm_registry_bytes_peak` | registry_usage | bytes |
+| `rrm_rendezvous_count`, `rrm_rendezvous_time` | sgrendezvous, total | count, as reported |
+| `rrm_bs_objects_peak`, `rrm_bs_objects_bytes_peak` | object_byte_count, all groups | objects, bytes |
+
+Samples with no value are left out, and so are frame-rate samples of 0 (a still screen renders no frames). A session that never rendered a frame gives `rrm_fps_median: 0`. A panel that is missing, or holds a sample or value of the wrong type, gives no metrics, so `compare` lists them as `missing`. Pass `HIGHER_IS_BETTER` to `compare` as `higherIsBetter`.
+
+On Linux, headless Resource Monitor saves its file on a 60 s timer, so a session holds about 60 s of samples whatever `seconds` asks for. Medians and totals cover that whole file. In one run on a Cloud Device, the node, object, texture and rendezvous panels first reported about 50 s into the session, while memory and CPU reported from the start: run a flow long enough, and compare peaks for those panels. A metric that is 0 in the base build (often rendezvous) gives `deltaPct` ±`Infinity` against any other head value.
+
 ## Compare
 
 ```js
@@ -60,7 +101,7 @@ Each metric's median is compared. A change within `thresholdPct` (inclusive) is 
 
 ## Live smoke
 
-`npm run live` starts one billed RCE Run (at most 15 min), sideloads `test/fixtures/channel` with the profiler on, runs a short flow, captures a 15 s profile, and always stops the Run it started. It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+`npm run live` starts one billed RCE Run (at most 15 min). It sideloads `test/fixtures/channel` with the profiler on, and runs a short flow while capturing a 15 s profile. Then it starts the channel again and captures a Resource Monitor session with every panel (about 60 s, see above). It checks that the session flushed, every panel has samples, and `bsprofMetrics` and `rrmMetrics` give the metrics the fixture channel should. It always stops the Run it started. Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
 
 In GitHub it runs only by hand: the `Live smoke (RCE)` workflow from the Actions tab, or the `run-live` label on a PR. It uses the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
 

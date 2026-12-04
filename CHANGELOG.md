@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `bsprofMetrics` and `rrmMetrics`: `compare()` samples from a `.bsprof` (CPU, calls, memory totals) and from a Resource Monitor session (median, peak or total per panel; a broken panel gives no metrics), plus `HIGHER_IS_BETTER` (frame rate).
+- The live smoke also captures a Resource Monitor session on Linux (roku-perf 0.3.1) and fails if either reader gives fewer metrics than the fixture channel should.
+
+### Changed
+- `compare` takes `higherIsBetter` as a `readonly string[]`.
+
 ## [0.1.1] - 2026-12-03
 
 ### Fixed

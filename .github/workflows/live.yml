@@ -15,7 +15,7 @@ jobs:
   smoke:
     # Fork PRs get no secrets; the label check keeps other labels from starting a Run.
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # One Run per Cloud Device at a time. On the job, so skipped label events never join the queue.
     concurrency:
@@ -30,12 +30,38 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Roku's own Apache-2.0 tool (Resource Monitor 5.1.0), run headless under xvfb-run by roku-perf.
+      - name: Install Roku Resource Monitor (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb dbus-x11 libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+          mkdir -p "$RUNNER_TEMP/rrm-dl"
+          curl -fsSL -o "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" https://devtools.web.roku.com/roku-resource-monitor/app/roku-resource-monitor-linux-x64.tar.gz
+          # Pinned: this job holds the RCE secrets. A new Roku build fails here; update the hash on purpose.
+          echo "c09ff84beb4c1d9b843c3d9dd484c7e4b9339571c9c136642c08446b901eca3a  $RUNNER_TEMP/rrm-dl/rrm.tar.gz" | sha256sum -c -
+          sudo mkdir -p /opt/roku-resource-monitor
+          sudo tar -xzf "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" --strip-components=1 -C /opt/roku-resource-monitor
       - run: npm run live
         env:
           RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
           RCE_DEV_PASSWORD: ${{ secrets.RCE_DEV_PASSWORD }}
           RCE_DEVICE: ${{ vars.RCE_DEVICE }}
           RCE_SNAPSHOT: ${{ vars.RCE_SNAPSHOT }}
+      # out/ becomes the artifact: no file in it may hold the token (Resource Monitor is given it).
+      # Runs on failure and cancellation too, before the upload. Prints file names only.
+      - name: No capture file holds the RCE token
+        if: always()
+        shell: bash
+        env:
+          RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
+        run: |
+          [ -d out ] || exit 0
+          leaked=$(grep -rlF -- "$RCE_TOKEN" out/ || true)
+          if [ -n "$leaked" ]; then
+            echo "$leaked" | xargs rm -f
+            echo "::error::Deleted files that held the RCE token: $leaked"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
