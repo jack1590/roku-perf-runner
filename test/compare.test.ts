@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { channelVariants, compareBuilds, type CompareBuildsOptions } from '../src/compare.js';
+import { channelVariants, compareBuilds, typicalTryMs, warmUpAllowanceMs, type CompareBuildsOptions } from '../src/compare.js';
 import { rrmMetrics, rrmPanelCounts } from '../src/metrics.js';
 import { RunnerError } from '../src/errors.js';
 
@@ -590,11 +590,9 @@ test('compareBuilds: a scene_timeout comes even when the active-app query hangs'
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /active app: none/.test(e.message));
 });
 
-test('typicalTryMs: about 3 minutes with the defaults', async () => {
-  const { typicalTryMs } = await import('../src/compare.js');
+test('typicalTryMs: about 3 minutes with the defaults; warmUpAllowanceMs: 150 s', () => {
   assert.equal(typicalTryMs(), 170_000);
   assert.equal(typicalTryMs(40, 20), 180_000);
-  const { warmUpAllowanceMs } = await import('../src/compare.js');
   assert.equal(warmUpAllowanceMs(), 150_000);
 });
 
