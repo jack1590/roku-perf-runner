@@ -47,6 +47,21 @@ jobs:
           RCE_DEV_PASSWORD: ${{ secrets.RCE_DEV_PASSWORD }}
           RCE_DEVICE: ${{ vars.RCE_DEVICE }}
           RCE_SNAPSHOT: ${{ vars.RCE_SNAPSHOT }}
+      # out/ becomes the artifact: no file in it may hold the token (Resource Monitor is given it).
+      # Runs on failure and cancellation too, before the upload. Prints file names only.
+      - name: No capture file holds the RCE token
+        if: always()
+        shell: bash
+        env:
+          RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
+        run: |
+          [ -d out ] || exit 0
+          leaked=$(grep -rlF -- "$RCE_TOKEN" out/ || true)
+          if [ -n "$leaked" ]; then
+            echo "$leaked" | xargs rm -f
+            echo "::error::Deleted files that held the RCE token: $leaked"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
