@@ -106,7 +106,12 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       handlerStop = (async () => {
         // A start still waiting for its answer may not track its Run yet: give it `startGraceMs` (default 4 s) to settle.
         let settled = !starting;
-        await Promise.race([starting?.catch(() => {}).then(() => (settled = true)), sleep(o.startGraceMs ?? 4000)]);
+        let grace: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          starting?.catch(() => {}).then(() => (settled = true)),
+          new Promise((r) => (grace = setTimeout(r, o.startGraceMs ?? 4000))),
+        ]);
+        clearTimeout(grace);
         const ok = await stopOwnRuns(3000, 1);
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
