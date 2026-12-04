@@ -152,14 +152,14 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
   return byKey;
 }
 
+/** Most a Resource Monitor session waits for its file after `rrmSeconds` (roku-perf's flush timeout). */
+const FLUSH_WAIT_S = 75;
+
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
  * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
  * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` checks it after the warm-up.
  */
-/** Most a Resource Monitor session waits for its file after `rrmSeconds` (roku-perf's flush timeout). */
-const FLUSH_WAIT_S = 75;
-
 export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
   return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
 }
@@ -382,7 +382,18 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     if (leavesTooLittle()) throw new RunnerError('out_of_time', 'a build and repeat no longer fits before the deadline');
     await install(variants.base.plain, 'warm-up.zip');
     await run(launch);
-    const tookMs = await waitForScene(warmUpMs);
+    // Never wait past the point where a build and repeat would no longer fit.
+    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - typicalTryMs(profileSeconds, rrmSeconds);
+    const waitMs = Math.max(1, Math.min(warmUpMs, roomMs));
+    let tookMs: number;
+    try {
+      tookMs = await waitForScene(waitMs);
+    } catch (e) {
+      if (waitMs < warmUpMs && e instanceof RunnerError && e.code === 'scene_timeout') {
+        throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(waitMs / 1000)} s by the deadline (${e.message})`);
+      }
+      throw e;
+    }
     log('warm-up', { seconds: Math.round(tookMs / 1000) });
     // A slow warm-up must not leave the first repeat too little time: it would only end cut off.
     if (leavesTooLittle()) {

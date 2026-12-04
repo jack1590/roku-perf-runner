@@ -608,3 +608,10 @@ test('compareBuilds checks the deadline before the warm-up too', async () => {
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
   assert.equal(calls.filter((c) => c.startsWith('install')).length, 0);
 });
+
+test('compareBuilds cuts a warm-up that would run past the deadline, with out_of_time', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 60_000, now: Date.now });
+  opts.device = fakeDevice(1_000_000).device; // never a scene
+  opts.deadlineMs = Date.now() + 170_000 + 1500; // room for about 1.5 s of warm-up
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /cut at/.test(e.message));
+});
