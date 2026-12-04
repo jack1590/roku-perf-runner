@@ -73,9 +73,11 @@ export async function runOnRce({ maxRuntimeS }, body) {
   for (const event of ['uncaughtException', 'unhandledRejection']) {
     process.on(event, async (e) => {
       console.error(event, e);
+      process.exitCode = 1; // also when a stop is already under way: the error must fail the job
       if (stopping) return;
       stopping = true;
-      await Promise.race([starting?.catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+      // No CI deadline here (unlike a signal): wait for a start in flight, or its Run would bill unseen.
+      await starting?.catch(() => {});
       await stopOwnRuns(30_000, 3);
       process.exit(1);
     });

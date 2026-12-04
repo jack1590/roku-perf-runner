@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -8,6 +9,15 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { channelVariants, compareBuilds, type CompareBuildsOptions } from '../src/compare.js';
 import { rrmMetrics, rrmPanelCounts } from '../src/metrics.js';
 import { RunnerError } from '../src/errors.js';
+
+function hasZipCli() {
+  try {
+    execFileSync('zip', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const fixture = (f: string) => new URL(`../../test/fixtures/${f}`, import.meta.url);
 const BSPROF = fixture('smoke.bsprof');
@@ -433,4 +443,16 @@ test('compareBuilds: a retry is refused when a full build and repeat would not f
   opts.device = fakeDevice(1_000_000).device;
   opts.deadlineMs = Date.now() + 60_000; // far more than the stall, far less than a full try
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
+});
+
+test('channelVariants accepts zips from the zip CLI with non-ASCII names, zip64 and stored entries', { skip: !hasZipCli() }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-zip-'));
+  writeFileSync(path.join(dir, 'manifest'), 'title=x\n');
+  mkdirSync(path.join(dir, 'images'));
+  writeFileSync(path.join(dir, 'images', 'caf\u00e9.png'), 'png');
+  for (const flags of [['-qr'], ['-qr0'], ['-qrfz']]) {
+    const out = path.join(dir, `c${flags.join('')}.zip`);
+    execFileSync('zip', [...flags, out, 'manifest', 'images'], { cwd: dir });
+    assert.doesNotThrow(() => channelVariants(readFileSync(out)), flags.join(' '));
+  }
 });

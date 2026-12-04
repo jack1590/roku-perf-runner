@@ -101,13 +101,21 @@ function centralCrcs(zip: Buffer): Map<string, number> | undefined {
     }
   }
   if (end < 0) return undefined;
-  const count = zip.readUInt16LE(end + 10);
-  const crcs = new Map<string, number>();
+  let count = zip.readUInt16LE(end + 8);
   let at = zip.readUInt32LE(end + 16);
+  // zip64 (`zip -fz`): the real count and offset are in the zip64 end record its locator points at.
+  if ((count === 0xffff || at === 0xffffffff) && end >= 20 && zip.readUInt32LE(end - 20) === 0x07064b50) {
+    const z64 = Number(zip.readBigUInt64LE(end - 12));
+    if (z64 + 56 > zip.length || zip.readUInt32LE(z64) !== 0x06064b50) return undefined;
+    count = Number(zip.readBigUInt64LE(z64 + 24));
+    at = Number(zip.readBigUInt64LE(z64 + 48));
+  }
+  const crcs = new Map<string, number>();
   for (let n = 0; n < count; n++) {
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) return undefined;
     const nameLen = zip.readUInt16LE(at + 28);
-    const name = zip.toString('utf8', at + 46, at + 46 + nameLen);
+    // Names are UTF-8 only with flag bit 11 set (Info-ZIP on Unix leaves it off), as fflate reads them.
+    const name = zip.toString(zip.readUInt16LE(at + 8) & 0x800 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLen);
     crcs.set(name, zip.readUInt32LE(at + 16));
     at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
@@ -298,9 +306,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
 
   const records: RepeatRecord[] = [];
   let longestMs = 0;
-  // The most a build and repeat can take without a stall: two scene waits, the profile, and the
-  // Resource Monitor session with its wait for a flush (up to 75 s after `rrmSeconds`).
-  const fullTryMs = (profileSeconds + rrmSeconds + 75) * 1000 + 2 * sceneTimeoutMs;
+  // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): two scene
+  // waits, the profile, the Resource Monitor session with its wait for a flush (up to 75 s after
+  // `rrmSeconds`), and 120 s for two installs, two launches, 503 retries and polling.
+  const fullTryMs = (profileSeconds + rrmSeconds + 75 + 120) * 1000 + 2 * sceneTimeoutMs;
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
     for (const build of order) {

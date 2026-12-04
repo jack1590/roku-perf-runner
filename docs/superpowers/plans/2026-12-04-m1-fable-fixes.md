@@ -12,3 +12,5 @@ Must-fix:
 Also (not blocking): 5, the longest build and repeat counts only the try that worked; 7a, the manifest is edited as latin1, so non-UTF-8 bytes survive.
 
 Later, before M2 (roadmap): 3, 6, 7c.
+
+From the Opus review of this branch: entry names are read the way fflate reads them (UTF-8 only with flag bit 11, else latin1), zip64 end records are followed, the retry estimate adds 120 s for installs, launches and polling (an estimate, not a bound), and an uncaught error always fails the job and waits out a start in flight before stopping. Not fixed here, for the PO: the rezip writes a latin1-read non-ASCII entry name back as UTF-8, which renames that file in the installed channel (also on `main`).
