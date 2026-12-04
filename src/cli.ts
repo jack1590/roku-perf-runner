@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { compareBuilds } from './compare.js';
+import { channelVariants, compareBuilds } from './compare.js';
 import { validateFlow } from './flow.js';
 import { runOnRce } from './rce-run.js';
 import { reportMarkdown, type Report } from './report.js';
@@ -80,6 +80,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // 10: one repeat of both builds (about 4 min), the boot, and the 2 min margin before the cap.
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
+    // A wrong artifact must fail here, not after a billed Run has booted.
+    channelVariants(opts.base);
+    channelVariants(opts.head);
   } catch (e) {
     log(`error: ${e instanceof Error ? e.message : String(e)}\n\n${USAGE}`);
     return 2;

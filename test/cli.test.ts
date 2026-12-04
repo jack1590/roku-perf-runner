@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { strToU8, zipSync } from 'fflate';
 import { main, type CliDeps } from '../src/cli.js';
 import { buildReport } from '../src/report.js';
 import { RunnerError } from '../src/errors.js';
@@ -14,8 +15,9 @@ const fail = buildReport({ base: [{ metrics: { a: 1 } }], head: [{ metrics: { a:
 
 function setup(over: { report?: typeof pass; throws?: Error; stopped?: boolean } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rpr-cli-'));
-  writeFileSync(path.join(dir, 'a.zip'), 'zip-a');
-  writeFileSync(path.join(dir, 'b.zip'), 'zip-b');
+  const channel = Buffer.from(zipSync({ manifest: strToU8('title=x\n') }));
+  writeFileSync(path.join(dir, 'a.zip'), channel);
+  writeFileSync(path.join(dir, 'b.zip'), channel);
   writeFileSync(path.join(dir, 'flow.json'), JSON.stringify({ name: 'browse', steps: [{ press: 'Down' }] }));
   const env: Record<string, string | undefined> = { RCE_TOKEN: 'tok-secret', RCE_DEV_PASSWORD: 'pw-secret', RCE_DEVICE: 'perf', RCE_SNAPSHOT: 'snap' };
   const lines: string[] = [];
@@ -132,4 +134,13 @@ test('bin: exits 2 on bad arguments and on a missing environment', () => {
   assert.equal(spawnSync(process.execPath, [bin, 'compare'], { env }).status, 2);
   assert.equal(spawnSync(process.execPath, [bin, 'compare', '--base', 'a', '--head', 'b', '--flow', 'c'], { env }).status, 2);
   assert.equal(spawnSync(process.execPath, [bin, '--help'], { env }).status, 0);
+});
+
+test('cli: a channel that is not a valid zip exits 2 before any Run', async () => {
+  const s = setup();
+  writeFileSync(path.join(s.dir, 'b.zip'), 'not a zip');
+  let ran = false;
+  const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
+  assert.equal(await main(s.args(), s.env, deps), 2);
+  assert.equal(ran, false);
 });

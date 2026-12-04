@@ -189,3 +189,15 @@ test('runOnRce stops the Run without running the body when the device has no ins
   assert.ok(calls.includes('stop'));
   assert.ok(lines.some((l) => /instance_api_url/.test(l)));
 });
+
+test('runOnRce warns that a Run may bill when a signal comes and the start never answers within 4 s', async () => {
+  const { client } = fakeClient({ startMs: 6000 });
+  const { opts, proc, lines } = options({ client: client as never });
+  const run = runOnRce(opts, async () => true);
+  await sleep(5);
+  proc.emit('SIGTERM');
+  await sleep(4300);
+  assert.deepEqual(proc.exits, [143]);
+  assert.ok(lines.some((l) => /had not answered/.test(l)));
+  await run;
+});

@@ -94,8 +94,13 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       log(`${sig}: stopping the Run`);
       handlerStop = (async () => {
         // A start still waiting for its answer may not track its Run yet: give it up to 4 s to settle.
-        await Promise.race([starting?.catch(() => {}), sleep(4000)]);
-        return stopOwnRuns(3000, 1);
+        let settled = !starting;
+        await Promise.race([starting?.catch(() => {}).then(() => (settled = true)), sleep(4000)]);
+        const ok = await stopOwnRuns(3000, 1);
+        if (settled) return ok;
+        // The start is still out: its Run may appear after this stop and bill until maxRuntime.
+        log(`::error::A start on Cloud Device ${device.id} (${device.name}) had not answered: its Run may still be billing. Check the RCE portal.`);
+        return false;
       })();
       await handlerStop;
       proc.exit(code);
