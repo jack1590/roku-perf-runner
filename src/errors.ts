@@ -18,9 +18,9 @@ export function errorText(e: unknown): string {
   return escapeText(e instanceof Error ? e.message : String(e));
 }
 
-/** `s` as JSON string content, plus C1, line separators, bidi and zero-width characters escaped as `\uXXXX`. */
+/** `s` as JSON string content, with every control and format character (C1, bidi, zero-width, tags) escaped as `\uXXXX`. */
 export function escapeText(s: string): string {
   return JSON.stringify(s)
     .slice(1, -1)
-    .replace(/[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
 }

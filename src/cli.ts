@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { channelVariants, compareBuilds } from './compare.js';
@@ -27,6 +27,12 @@ export interface CliDeps {
 }
 
 const DEFAULTS: CliDeps = { runOnRce, compareBuilds, log: (line) => console.error(line), print: (text) => console.log(text) };
+
+/** Reads a file the caller names, after checking its size: a wrong path must not fill memory. */
+const readCapped = (p: string, max: number, name: string) => {
+  if (statSync(p).size > max) throw new Error(`${name} is over ${max} bytes`);
+  return readFileSync(p);
+};
 
 const whole = (v: string | undefined, name: string, def: number, lo: number, hi: number) => {
   if (v === undefined) return def;
@@ -76,9 +82,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
     const threshold = values.threshold === undefined ? 5 : /^\d{1,6}(\.\d{1,6})?$/.test(values.threshold) ? Number(values.threshold) : Number.NaN;
     if (!(Number.isFinite(threshold) && threshold >= 0)) throw new Error('--threshold must be a number >= 0');
     opts = {
-      base: readFileSync(values.base),
-      head: readFileSync(values.head),
-      flow: validateFlow(JSON.parse(readFileSync(values.flow, 'utf8'))),
+      base: readCapped(values.base, 64 * 1024 * 1024, '--base'),
+      head: readCapped(values.head, 64 * 1024 * 1024, '--head'),
+      flow: validateFlow(JSON.parse(readCapped(values.flow, 1024 * 1024, '--flow').toString('utf8'))),
       out: values.out as string,
       repeats: whole(values.repeats, 'repeats', 3, 1, 10),
       threshold,

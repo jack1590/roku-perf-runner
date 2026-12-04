@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,4 +150,12 @@ test('cli: a channel that is not a valid zip exits 2 before any Run', async () =
   const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
   assert.equal(await main(s.args(), s.env, deps), 2);
   assert.equal(ran, false);
+});
+
+test('cli: an oversized flow file is refused before it is read', async () => {
+  const s = setup();
+  writeFileSync(path.join(s.dir, 'flow.json'), '');
+  truncateSync(path.join(s.dir, 'flow.json'), 1024 * 1024 + 1); // sparse
+  assert.equal(await main(s.args(), s.env, s.deps), 2);
+  assert.ok(s.lines.some((l) => /--flow is over/.test(l)));
 });

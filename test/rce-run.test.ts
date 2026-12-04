@@ -7,7 +7,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const TOKEN = 'tok-123-secret';
 
 /** A fake roku-rce client that records its calls. `stopFails`: how many stops answer with a failure first. */
-function fakeClient(o: { stopFails?: number; startMs?: number } = {}) {
+function fakeClient(o: { stopFails?: number; startMs?: number; startGate?: Promise<unknown> } = {}) {
   const calls: string[] = [];
   let failsLeft = o.stopFails ?? 0;
   const client = {
@@ -15,7 +15,7 @@ function fakeClient(o: { stopFails?: number; startMs?: number } = {}) {
     listSnapshots: async () => [{ id: 9, name: 'ready-snap', ready: true, firmware_version_id: null }],
     start: async () => {
       calls.push('start');
-      await sleep(o.startMs ?? 0);
+      await (o.startGate ?? sleep(o.startMs ?? 0));
       calls.push('started');
       return {};
     },
@@ -33,8 +33,30 @@ function fakeClient(o: { stopFails?: number; startMs?: number } = {}) {
 
 /** A process stand-in: events, and `exit` recorded instead of ending the test. */
 function fakeProc() {
-  const proc = Object.assign(new EventEmitter(), { exits: [] as number[], exit: (code: number) => void proc.exits.push(code) });
+  let resolve: (code: number) => void = () => {};
+  const exited = new Promise<number>((r) => (resolve = r));
+  const proc = Object.assign(new EventEmitter(), {
+    exits: [] as number[],
+    /** Resolves with the first exit code. */
+    exited,
+    exit: (code: number) => {
+      proc.exits.push(code);
+      resolve(code);
+    },
+  });
   return proc;
+}
+
+/** A gate a fake start waits on, opened by the test: no race with the real clock. */
+function gate() {
+  let open: () => void = () => {};
+  const shut = new Promise<void>((r) => (open = r));
+  return { shut, open };
+}
+
+/** Waits until `calls` holds `what` (polling on the event loop, not on a clock). */
+async function until(calls: string[], what: string) {
+  while (!calls.includes(what)) await new Promise((r) => setImmediate(r));
 }
 
 function options(over: Partial<RunOnRceOptions> = {}) {
@@ -91,7 +113,7 @@ test('runOnRce stops the Run on SIGTERM and exits 143', async () => {
   const { opts, calls, proc } = options();
   await runOnRce(opts, async () => {
     proc.emit('SIGTERM');
-    await sleep(20);
+    await proc.exited;
     return true;
   });
   assert.deepEqual(proc.exits, [143]);
@@ -99,13 +121,15 @@ test('runOnRce stops the Run on SIGTERM and exits 143', async () => {
 });
 
 test('runOnRce stops the Run on an uncaught exception, after a start in flight, and exits 1', async () => {
-  const { calls, client } = fakeClient({ startMs: 50 });
+  const g = gate();
+  const { calls, client } = fakeClient({ startGate: g.shut });
   const { opts, proc } = options({ client: client as never });
   const run = runOnRce(opts, async () => true);
-  await sleep(5);
+  await until(calls, 'start');
   proc.emit('uncaughtException', new Error('stray'));
+  g.open();
+  assert.equal(await proc.exited, 1);
   await run;
-  await sleep(20);
   assert.deepEqual(proc.exits, [1]);
   assert.deepEqual(calls.slice(0, 3), ['start', 'started', 'stop']);
   assert.equal(calls.filter((c) => c === 'stop').length, 1);
@@ -115,7 +139,7 @@ test('runOnRce stops the Run on an unhandled rejection and exits 1', async () =>
   const { opts, calls, proc } = options();
   await runOnRce(opts, async () => {
     proc.emit('unhandledRejection', new Error('stray'));
-    await sleep(20);
+    await proc.exited;
     return true;
   });
   assert.deepEqual(proc.exits, [1]);
@@ -158,7 +182,7 @@ test('runOnRce reports stopped: false when a handler stop fails, and SIGINT exit
   const { opts, proc, lines } = options({ client: client as never });
   const r = await runOnRce(opts, async () => {
     proc.emit('SIGINT');
-    await sleep(20);
+    await proc.exited;
     return true;
   });
   assert.equal(r.stopped, false);
@@ -167,13 +191,15 @@ test('runOnRce reports stopped: false when a handler stop fails, and SIGINT exit
 });
 
 test('runOnRce on a signal while the start is in flight waits for it, then stops', async () => {
-  const { calls, client } = fakeClient({ startMs: 50 });
+  const g = gate();
+  const { calls, client } = fakeClient({ startGate: g.shut });
   const { opts, proc } = options({ client: client as never });
   const run = runOnRce(opts, async () => true);
-  await sleep(5);
+  await until(calls, 'start');
   proc.emit('SIGTERM');
+  g.open();
+  assert.equal(await proc.exited, 143);
   await run;
-  await sleep(20);
   assert.deepEqual(calls.slice(0, 3), ['start', 'started', 'stop']);
   assert.deepEqual(proc.exits, [143]);
 });
@@ -191,14 +217,16 @@ test('runOnRce stops the Run without running the body when the device has no ins
 });
 
 test('runOnRce warns that a Run may bill when a signal comes and the start does not answer within the grace', async () => {
-  const { client } = fakeClient({ startMs: 300 });
-  const { opts, proc, lines } = options({ client: client as never, startGraceMs: 20 });
+  const g = gate();
+  const { calls, client } = fakeClient({ startGate: g.shut });
+  const { opts, proc, lines } = options({ client: client as never, startGraceMs: 1 });
   const run = runOnRce(opts, async () => true);
-  await sleep(5);
+  await until(calls, 'start');
   proc.emit('SIGTERM');
-  await sleep(150);
-  assert.deepEqual(proc.exits, [143]);
+  // The start stays unanswered until after the handler has given up on it.
+  assert.equal(await proc.exited, 143);
   assert.ok(lines.some((l) => /had not answered/.test(l)));
+  g.open();
   await run;
 });
 
@@ -206,7 +234,7 @@ test('runOnRce exits with errorExitCode after a stray error', async () => {
   const { opts, proc } = options({ errorExitCode: 2 });
   await runOnRce(opts, async () => {
     proc.emit('uncaughtException', new Error('stray'));
-    await sleep(20);
+    await proc.exited;
     return true;
   });
   assert.deepEqual(proc.exits, [2]);
@@ -229,14 +257,16 @@ test('runOnRce lets a stop under way finish when a signal lands, then exits with
 });
 
 test('runOnRce never runs the body once a handler began stopping during the start', async () => {
-  const { calls, client } = fakeClient({ startMs: 50 });
+  const g = gate();
+  const { calls, client } = fakeClient({ startGate: g.shut });
   const { opts, proc } = options({ client: client as never });
   let ran = false;
   const run = runOnRce(opts, async () => (ran = true));
-  await sleep(5);
+  await until(calls, 'start');
   proc.emit('SIGTERM');
+  g.open();
+  await proc.exited;
   await run;
-  await sleep(20);
   assert.equal(ran, false);
   assert.equal(calls.filter((c) => c === 'stop').length, 1);
 });
@@ -256,7 +286,7 @@ test('runOnRce exits with the signal code when a cancel lands during an error ha
   };
   await runOnRce(opts, async () => {
     proc.emit('uncaughtException', new Error('stray'));
-    await sleep(60);
+    await proc.exited;
     return true;
   });
   assert.equal(proc.exits[0], 143);
@@ -284,4 +314,5 @@ test('errorText escapes C1, line separators and bidi controls too', async () => 
   const { errorText } = await import('../src/errors.js');
   assert.equal(errorText(new Error('a\u0085b\u2028c\u202ed')), 'a\\u0085b\\u2028c\\u202ed');
   assert.equal(errorText(new Error('x\u200ey\u061cz\u200b\ufeff')), 'x\\u200ey\\u061cz\\u200b\\ufeff');
+  assert.equal(errorText(new Error('s\u00adh\u{e0041}')), 's\\u00adh\\udb40\\udc41');
 });
