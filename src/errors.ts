@@ -15,5 +15,12 @@ export class RunnerError extends Error {
  * device or the RCE API can't start a CI workflow command (`::error::`) in a log.
  */
 export function errorText(e: unknown): string {
-  return JSON.stringify(e instanceof Error ? e.message : String(e)).slice(1, -1);
+  return escapeText(e instanceof Error ? e.message : String(e));
+}
+
+/** `s` as JSON string content, plus C1, line separators and bidi controls escaped as `\uXXXX`. */
+export function escapeText(s: string): string {
+  return JSON.stringify(s)
+    .slice(1, -1)
+    .replace(/[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
