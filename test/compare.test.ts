@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -48,7 +48,6 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
   const outDir = mkdtempSync(path.join(tmpdir(), 'rpr-cmp-'));
   const { device, calls } = fakeDevice();
   let t = T0 - 5_000;
-  const windows: unknown[] = [];
   const opts: CompareBuildsOptions = {
     device,
     target: { host: '127.0.0.1', devPassword: 'x' } as never,
@@ -70,13 +69,12 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
         if (o.outFile.includes('head')) for (const s of j.session.live.channel_cpu_usage) s.total *= 2;
         writeFileSync(o.outFile, JSON.stringify(j));
         t = T_END;
-        windows.push(o.outFile);
         return { path: o.outFile, bytes: 1, flushed: true } as never;
       },
     },
     ...over,
   };
-  return { opts, calls, outDir, setNow: (v: number) => (t = v) };
+  return { opts, calls };
 }
 
 test('channelVariants: one manifest with the profiler keys, one with none; other files unchanged', () => {
@@ -256,4 +254,29 @@ test('compareBuilds deletes the old channel before every install', async () => {
   const seq = calls.filter((c) => c === 'delete' || c.startsWith('install'));
   const oneBuild = ['delete', 'install profile', 'delete', 'install plain'];
   assert.deepEqual(seq, [...oneBuild, ...oneBuild]);
+});
+
+test('compareBuilds stops before a build and repeat that the longest one so far says would overrun', async () => {
+  const seen: string[] = [];
+  const { opts, calls } = options({ now: Date.now, onRepeat: (r) => seen.push(`${r.build}${r.repeat}`) });
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = async (o) => {
+    await new Promise((r) => setTimeout(r, 300));
+    return rrm(o);
+  };
+  opts.deadlineMs = Date.now() + 250; // the first starts in time; it takes over 300 ms, so the second can't fit
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
+  assert.deepEqual(seen, ['base1']);
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 2);
+});
+
+test('compareBuilds treats an oversized capture file as no capture', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.capture!.bsprof = async (o) => {
+    writeFileSync(o.out, '');
+    truncateSync(o.out, 64 * 1024 * 1024 + 1); // sparse: no memory or disk used
+    return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
+  };
+  const { report } = await compareBuilds(opts);
+  assert.ok(report.missing.includes('bsprof_cpu_us'));
 });

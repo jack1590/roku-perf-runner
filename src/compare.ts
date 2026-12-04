@@ -6,13 +6,15 @@ import { RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, type Report } from './report.js';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 // Roku caps a sideloaded channel far below these; anything bigger is not a channel.
 const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
 const SCENE_POLL_MS = 5_000;
+// A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
+const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
 const BSPROF_METRICS = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
 
 /**
@@ -101,9 +103,11 @@ export function channelVariants(zip: Buffer, limits = { zipBytes: MAX_ZIP_BYTES,
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-// A capture that wrote no file reads as empty, which the readers turn into no metrics: the report fails closed.
+// A capture that wrote no file, or one too big to be ours, reads as empty, which the readers turn
+// into no metrics: the report fails closed.
 const readOrEmpty = (p: string) => {
   try {
+    if (statSync(p).size > MAX_CAPTURE_BYTES) return Buffer.alloc(0);
     return readFileSync(p);
   } catch {
     return Buffer.alloc(0);
@@ -166,6 +170,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     }
   };
   // The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
+  // ponytail: a fixed retry, also in scripts/live-smoke.mjs; move it into roku-perf's captureBsprof.
   const profile = async (out: string) => {
     for (let attempt = 1; ; attempt++) {
       try {
