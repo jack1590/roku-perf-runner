@@ -4,4 +4,4 @@ export { runFlow, validateFlow, type Device, type Flow, type FlowOptions, type F
 export { compare, median, type CompareOptions, type Row, type Samples, type Verdict } from './stats.js';
 export { bsprofMetrics, rrmMetrics, rrmPanelCounts, HIGHER_IS_BETTER, RCE_REPORT_ONLY, RRM_PANEL_METRICS, type Metrics, type SampleWindow } from './metrics.js';
 export { buildReport, reportMarkdown, type RepeatResult, type Report, type ReportInput, type ReportOnlyRow } from './report.js';
-export { channelVariants, compareBuilds, type CompareBuildsOptions, type InstallDevice, type RepeatRecord } from './compare.js';
+export { channelVariants, compareBuilds, type CompareBuildsOptions, type InstallDevice, type RepeatRecord, type ZipLimits } from './compare.js';
