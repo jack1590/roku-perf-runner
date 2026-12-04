@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bsprofMetrics, rrmMetrics, HIGHER_IS_BETTER } from '../src/metrics.js';
+import { bsprofMetrics, rrmMetrics, rrmPanelCounts, HIGHER_IS_BETTER } from '../src/metrics.js';
 import { compare } from '../src/stats.js';
 
 // A real profile: the fixture channel on an RCE Cloud Device, from the M0 live smoke (run 47229345768).
@@ -134,4 +134,41 @@ test('rrmMetrics: a session that never rendered a frame gives a frame rate of 0,
 test('rrmMetrics drops a total or median that overflows to Infinity', () => {
   const m = rrmMetrics(session({ sgrendezvous: [{ count: 1e308, total_time: 1 }, { count: 1e308, total_time: 2 }], channel_cpu_usage: [{ total: 1e308 }, { total: 1e308 }] }));
   assert.deepEqual(m, { rrm_rendezvous_time: 3, rrm_cpu_pct_peak: 1e308 });
+});
+
+// The fixture session's first sample time (metadata.started_at).
+const T0 = 1796388353156;
+
+test('rrmMetrics with a window uses only the samples taken inside it', () => {
+  const m = rrmMetrics(rrm, { fromMs: T0 + 47_000, toMs: T0 + 70_000 });
+  assert.equal(m.rrm_memory_used_bytes_median, (49291264 + 54005760) / 2);
+  assert.equal(m.rrm_memory_used_bytes_peak, 54018048);
+  assert.equal(m.rrm_cpu_pct_median, (0.5 + 3.1) / 2);
+  assert.equal(m.rrm_cpu_pct_peak, 4.5);
+  assert.equal(m.rrm_fps_median, (10.154992 + 9.285511) / 2);
+});
+
+test('rrmMetrics with a window leaves out samples with no timestamp; bounds are inclusive', () => {
+  const m = rrmMetrics(session({ channel_cpu_usage: [{ total: 9 }, { timestamp: 'x', total: 8 }, { timestamp: 100, total: 1 }, { timestamp: 200, total: 3 }, { timestamp: 201, total: 7 }] }), { fromMs: 100, toMs: 200 });
+  assert.deepEqual(m, { rrm_cpu_pct_median: 2, rrm_cpu_pct_peak: 3 });
+});
+
+test('rrmPanelCounts: samples with a value per panel, in the window or in the whole session', () => {
+  assert.deepEqual(rrmPanelCounts(rrm), { memory: 59, graphics_memory: 63, cpu: 59, scenegraph_nodes: 61, frame_rate: 11, registry_usage: 2, sgrendezvous: 61, object_byte_count: 61 });
+  assert.deepEqual(rrmPanelCounts(rrm, { fromMs: T0, toMs: T0 + 13_000 }), { memory: 13, graphics_memory: 14, cpu: 13, scenegraph_nodes: 13, frame_rate: 1, registry_usage: 1, sgrendezvous: 13, object_byte_count: 13 });
+});
+
+test('rrmPanelCounts: a missing or broken panel counts 0, and garbage gives all zeros', () => {
+  const c = rrmPanelCounts(session({ channel_cpu_usage: [{ total: 1 }, { total: 'x' }], channel_system_memory_usage: [{ used: 5 }] }));
+  assert.equal(c.cpu, 0);
+  assert.equal(c.memory, 1);
+  assert.equal(c.frame_rate, 0);
+  assert.deepEqual(Object.values(rrmPanelCounts(Buffer.from('nope'))), [0, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('a bad window is refused', () => {
+  for (const w of [{ fromMs: 5, toMs: 1 }, { fromMs: Number.NaN, toMs: 1 }, { fromMs: 0 }]) {
+    assert.throws(() => rrmMetrics(rrm, w as never), /window/);
+    assert.throws(() => rrmPanelCounts(rrm, w as never), /window/);
+  }
 });

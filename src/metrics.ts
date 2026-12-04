@@ -1,4 +1,5 @@
 import { analyzeCpu, analyzeMemory, buildHeaderInfo, buildParseStats, parseBsprof } from 'bsprof-cli';
+import { RunnerError } from './errors.js';
 import { median } from './stats.js';
 
 /** One number per metric name, from one capture. `compare()` takes arrays of these per build. */
@@ -72,36 +73,76 @@ const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown
   ['rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
 ];
 
-/**
- * Median, peak or total per panel of a Roku Resource Monitor session file. Samples with no value
- * (the panel reports `null` while idle) are left out. A series that is missing, not an array, too
- * long, or holds a sample with a value that is not a number is skipped, so `compare()` lists its
- * metrics as missing. Frame rate counts only samples that rendered frames (0 if none did). Medians and totals cover
- * the whole file (about 60 s: headless Resource Monitor saves on a 60 s timer).
- */
-export function rrmMetrics(buf: Buffer): Metrics {
-  let live: unknown;
-  try {
-    if (buf.length > MAX_JSON_BYTES) return {};
-    live = JSON.parse(buf.toString('utf8'))?.session?.live;
-  } catch {
-    return {};
+/** The metrics `rrmMetrics` gives for each Resource Monitor panel, by roku-perf's `RRM_PANELS` names. */
+export const RRM_PANEL_METRICS: Readonly<Record<string, readonly string[]>> = {
+  memory: ['rrm_memory_used_bytes_median', 'rrm_memory_used_bytes_peak', 'rrm_memory_anon_bytes_peak'],
+  graphics_memory: ['rrm_texture_bytes_peak'],
+  cpu: ['rrm_cpu_pct_median', 'rrm_cpu_pct_peak'],
+  scenegraph_nodes: ['rrm_nodes_peak', 'rrm_nodes_bytes_peak'],
+  frame_rate: ['rrm_fps_median'],
+  registry_usage: ['rrm_registry_bytes_peak'],
+  sgrendezvous: ['rrm_rendezvous_count', 'rrm_rendezvous_time'],
+  object_byte_count: ['rrm_bs_objects_peak', 'rrm_bs_objects_bytes_peak'],
+};
+
+/** Epoch milliseconds, both ends inclusive: only samples whose `timestamp` falls inside count. */
+export interface Window {
+  fromMs: number;
+  toMs: number;
+}
+
+function checkWindow(w: Window | undefined): void {
+  if (w !== undefined && !(Number.isFinite(w?.fromMs) && Number.isFinite(w?.toMs) && w.fromMs <= w.toMs)) {
+    throw new RunnerError('bad_input', 'window needs finite fromMs <= toMs');
   }
-  if (typeof live !== 'object' || live === null || Array.isArray(live)) return {};
+}
+
+function parseLive(buf: Buffer): Record<string, unknown> | undefined {
+  try {
+    if (buf.length > MAX_JSON_BYTES) return undefined;
+    const live: unknown = JSON.parse(buf.toString('utf8'))?.session?.live;
+    return typeof live === 'object' && live !== null && !Array.isArray(live) ? (live as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The values of one series inside the window; `undefined` when the series is missing, too long or broken. */
+function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Sample) => unknown, w: Window | undefined): number[] | undefined {
+  const series = Object.hasOwn(live, key) ? live[key] : undefined;
+  if (!Array.isArray(series) || series.length > MAX_SAMPLES) return undefined;
+  const values: number[] = [];
+  for (const s of series) {
+    const sample = typeof s === 'object' && s !== null && !Array.isArray(s) ? (s as Sample) : undefined;
+    if (w) {
+      const t = num(sample?.timestamp);
+      if (t === undefined || t < w.fromMs || t > w.toMs) continue;
+    }
+    const raw = sample ? pick(sample) : 'bad';
+    if (raw === null || raw === undefined) continue;
+    const v = num(raw);
+    if (v === undefined) return undefined;
+    values.push(v);
+  }
+  return values;
+}
+
+/**
+ * Median, peak or total per panel of a Roku Resource Monitor session file, optionally only from the
+ * samples inside `window`. Samples with no value (the panel reports `null` while idle) are left out.
+ * A series that is missing, not an array, too long, or holds a sample with a value that is not a
+ * number is skipped, so `compare()` lists its metrics as missing. Frame rate counts only samples
+ * that rendered frames (0 if none did). Without a window, medians and totals cover the whole file
+ * (about 60 s: headless Resource Monitor saves on a 60 s timer).
+ */
+export function rrmMetrics(buf: Buffer, window?: Window): Metrics {
+  checkWindow(window);
+  const live = parseLive(buf);
+  if (!live) return {};
   const out: Metrics = {};
   for (const [name, key, pick, stats] of RRM_SERIES) {
-    const series = Object.hasOwn(live, key) ? (live as Record<string, unknown>)[key] : undefined;
-    if (!Array.isArray(series) || series.length > MAX_SAMPLES) continue;
-    const values: number[] = [];
-    let bad = false;
-    for (const s of series) {
-      const raw = typeof s === 'object' && s !== null && !Array.isArray(s) ? pick(s as Sample) : 'bad';
-      if (raw === null || raw === undefined) continue;
-      const v = num(raw);
-      if (v === undefined) { bad = true; break; }
-      values.push(v);
-    }
-    if (bad || values.length === 0) continue;
+    const values = seriesValues(live, key, pick, window);
+    if (!values?.length) continue;
     for (const stat of stats) {
       const [metric, v] =
         stat === 'median' ? [`${name}_median`, median(values)]
@@ -112,5 +153,29 @@ export function rrmMetrics(buf: Buffer): Metrics {
       if (Number.isFinite(v)) out[metric] = v;
     }
   }
+  return out;
+}
+
+// The series that stands for each panel when counting samples.
+const PANEL_SERIES: Readonly<Record<string, readonly [string, (s: Sample) => unknown]>> = {
+  memory: ['channel_system_memory_usage', (s) => s.used],
+  graphics_memory: ['channel_graphics_memory_usage', (s) => s.texture],
+  cpu: ['channel_cpu_usage', (s) => s.total],
+  scenegraph_nodes: ['channel_graph_metrics', (s) => s.total_nodes],
+  frame_rate: ['graphics_rendering_frame_rate', (s) => s.fps],
+  registry_usage: ['registry_usage', (s) => s.used],
+  sgrendezvous: ['sgrendezvous', (s) => s.count],
+  object_byte_count: ['bs_objects', (s) => groupSum(s, 'objects_count')],
+};
+
+/**
+ * How many samples with a value each Resource Monitor panel has, inside `window` if given. A panel
+ * that is missing or broken counts 0. Pass the counts to `buildReport` with the metrics.
+ */
+export function rrmPanelCounts(buf: Buffer, window?: Window): Record<string, number> {
+  checkWindow(window);
+  const live = parseLive(buf);
+  const out: Record<string, number> = {};
+  for (const [panel, [key, pick]] of Object.entries(PANEL_SERIES)) out[panel] = (live && seriesValues(live, key, pick, window)?.length) || 0;
   return out;
 }
