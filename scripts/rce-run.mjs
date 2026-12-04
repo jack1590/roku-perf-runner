@@ -69,6 +69,18 @@ export async function runOnRce({ maxRuntimeS }, body) {
     });
   }
 
+  // A throw nothing awaits (a timer, a stray promise) would end the process without the stop below.
+  for (const event of ['uncaughtException', 'unhandledRejection']) {
+    process.on(event, async (e) => {
+      console.error(event, e);
+      if (stopping) return;
+      stopping = true;
+      await Promise.race([starting?.catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+      await stopOwnRuns(30_000, 3);
+      process.exit(1);
+    });
+  }
+
   let failed = false;
   try {
     const startedAtMs = Date.now();

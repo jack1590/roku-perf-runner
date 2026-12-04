@@ -14,9 +14,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - The live smoke also captures a Resource Monitor session on Linux (roku-perf 0.3.1) and fails if either reader gives fewer metrics than the fixture channel should.
 
 ### Fixed
+- `channelVariants`: the unzipped-size cap counts each entry's larger size (a stored entry could slip past it), entries are capped at 10000, an entry whose content doesn't match its header's CRC-32 is refused (fflate would cut it short), a partial `limits` keeps the other defaults, and manifest bytes that aren't UTF-8 survive.
+- `compareBuilds`: before retrying a stalled launch, the deadline check assumes a whole build and repeat; the longest build and repeat counts only tries that worked.
+- Live scripts stop their Run on an uncaught exception or an unhandled rejection.
 - `rrmMetrics`: an object sample with no `groups` is idle; it no longer drops the whole object panel.
 
 ### Changed
+- Needs Node.js 22.2 or later (`zlib.crc32`).
 - `roku-perf` is a runtime dependency now (`compareBuilds` calls its captures), and `fflate` is new (rewrites the manifest inside a channel zip).
 - `compare` takes `higherIsBetter` as a `readonly string[]`.
 
