@@ -60,7 +60,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   const rce: RceRunClient = o.client ?? new RceClient({ token: o.token, devPassword: o.devPassword });
   const device = await rce.findDevice(o.device);
   const snapshot = (await rce.listSnapshots(device.id)).find((s) => s.name === o.snapshot);
-  if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of ${device.name} is missing or not ready.`);
+  if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of ${JSON.stringify(String(device.name))} is missing or not ready.`);
 
   /** Stops the Runs this client started, retrying; false if one may still be billing. A Run someone else started is never touched. */
   const stopOwnRuns = async (timeoutMs: number, attempts: number) => {
@@ -80,7 +80,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       }
       if (attempt < attempts) await sleep(retryMs);
     }
-    log(`::error::A Run may still be billing on Cloud Device ${device.id} (${device.name}): stop it in the RCE portal.`);
+    log(`::error::A Run may still be billing on Cloud Device ${device.id} (${JSON.stringify(String(device.name))}): stop it in the RCE portal.`);
     return false;
   };
 
@@ -110,7 +110,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
         const ok = await stopOwnRuns(3000, 1);
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
-        log(`::error::A start on Cloud Device ${device.id} (${device.name}) had not answered: its Run may still be billing. Check the RCE portal.`);
+        log(`::error::A start on Cloud Device ${device.id} (${JSON.stringify(String(device.name))}) had not answered: its Run may still be billing. Check the RCE portal.`);
         return false;
       })();
       await handlerStop;
@@ -134,7 +134,8 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
         return stopOwnRuns(30_000, 3);
       })();
       await handlerStop;
-      proc.exit(o.errorExitCode ?? 1);
+      // A cancel that came during this stop wins: the job reports it as cancelled.
+      proc.exit(signalled ?? o.errorExitCode ?? 1);
     }]);
   }
   for (const [event, fn] of listeners) proc.on(event, fn);
@@ -149,7 +150,13 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       maxRuntime: o.maxRuntimeS,
     });
     await starting;
+    // A signal or error handler that began stopping during the start owns the Run now.
+    const unlessStopping = () => {
+      if (stopping) throw new Error('the Run is being stopped (a signal or error came during the start)');
+    };
+    unlessStopping();
     const ready = await rce.waitUntilReady(device.id);
+    unlessStopping();
     const instance = rce.instance(ready);
     const instanceUrl = ready.running_device?.instance_api_url;
     // Checked before `body` spends billed time on installs that the captures could never reach.

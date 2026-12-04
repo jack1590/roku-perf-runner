@@ -227,3 +227,46 @@ test('runOnRce lets a stop under way finish when a signal lands, then exits with
   assert.deepEqual(proc.exits, [143]);
   assert.ok(lines.some((l) => /SIGTERM during the stop/.test(l)));
 });
+
+test('runOnRce never runs the body once a handler began stopping during the start', async () => {
+  const { calls, client } = fakeClient({ startMs: 50 });
+  const { opts, proc } = options({ client: client as never });
+  let ran = false;
+  const run = runOnRce(opts, async () => (ran = true));
+  await sleep(5);
+  proc.emit('SIGTERM');
+  await run;
+  await sleep(20);
+  assert.equal(ran, false);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+});
+
+test('runOnRce exits with the signal code when a cancel lands during an error handler stop', async () => {
+  const { client } = fakeClient();
+  const { opts, proc } = options({ client: client as never, errorExitCode: 2 });
+  const stop = client.stopStartedRuns;
+  let once = false;
+  client.stopStartedRuns = async () => {
+    if (!once) {
+      once = true;
+      proc.emit('SIGTERM');
+    }
+    await sleep(10);
+    return stop();
+  };
+  await runOnRce(opts, async () => {
+    proc.emit('uncaughtException', new Error('stray'));
+    await sleep(60);
+    return true;
+  });
+  assert.equal(proc.exits[0], 143);
+});
+
+test('runOnRce quotes the device name in its warnings', async () => {
+  const { client } = fakeClient({ stopFails: 5 });
+  client.findDevice = async () => ({ id: 7, name: 'perf\n::warning::injected' });
+  const { opts, lines } = options({ client: client as never });
+  await runOnRce(opts, async () => true);
+  assert.ok(lines.every((l) => !l.includes('\n::warning::')));
+  assert.ok(lines.some((l) => l.includes('"perf\\n::warning::injected"')));
+});
