@@ -67,6 +67,7 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
     flow: { name: 'browse', steps: [{ press: 'Down' }] },
     outDir,
     repeats: 2,
+    warmUpMs: 0, // tested on its own below
     now: () => t,
     capture: {
       bsprof: async (o) => {
@@ -173,7 +174,7 @@ test('compareBuilds refuses bad options before touching the device', async () =>
   for (const over of [
     { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
     { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
-    { reportOnly: { m: 'a | b' } }, { reportOnly: null },
+    { reportOnly: { m: 'a | b' } }, { reportOnly: null }, { warmUpMs: -1 }, { warmUpMs: 600_001 },
   ]) {
     const { opts, calls } = options(over as never);
     await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError);
@@ -555,4 +556,21 @@ test('channelVariants keeps a BOM at the start of an entry name', () => {
   const out = channelVariants(rawZip([MANIFEST, [bomName, Buffer.from('a'), false]])).plain;
   // Read the raw bytes: fflate's own reader would strip the BOM again.
   assert.ok(out.includes(bomName), 'the name keeps its BOM bytes');
+});
+
+test('compareBuilds warms the device up once, without the profiler, before the first measurement', async () => {
+  const { opts, calls } = options({ repeats: 1, warmUpMs: 1000 });
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  const installs = calls.filter((c) => c.startsWith('install'));
+  assert.deepEqual(installs.slice(0, 2), ['install plain', 'install profile']);
+  assert.equal(installs.length, 5);
+  assert.deepEqual(events.filter(([e]) => e === 'warm-up').length, 1);
+});
+
+test('compareBuilds: a warm-up that never shows a scene throws scene_timeout with what ECP last said', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 200, now: Date.now });
+  opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last: 0 root nodes, active app: dev/.test(e.message));
 });

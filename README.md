@@ -73,7 +73,7 @@ console.log(reportMarkdown(report));
 process.exitCode = report.ok ? 0 : 1;
 ```
 
-Pass one channel zip per build. For each repeat (base and head in ABBA order) it:
+Pass one channel zip per build. First it warms the device up once: it launches the base build without the profiler and waits for its scene (`warmUpMs`, default 4 min; a Cloud Device just booted sometimes runs no BrightScript on its first launches). Then, for each repeat (base and head in ABBA order), it:
 1. deletes the old dev channel when the device can (`deleteDevChannel`, as on roku-rce), installs the build with the profiler keys (roku-perf's `withBsprof`), launches it, waits until ECP shows the scene, and profiles one run of the flow (`profileSeconds`, default 30; the flow must end before the capture does, and a flow that alone takes longer throws `bad_input`). The profiler totals cover the whole capture: channel start, the flow, the idle tail and the Home that ends it;
 2. installs the build with every `bsprof_*` line removed, launches it, waits for the scene, and loops the flow for a whole Resource Monitor session (about 60 s). A profiler build with no profiler client can take about 60 s to show its scene, and the profiler adds its own overhead.
 

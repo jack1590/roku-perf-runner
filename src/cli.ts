@@ -108,8 +108,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
     // At least one repeat of both builds must fit the Run (about 2 × (profile + 120 s: the Resource
-    // Monitor session, installs and launches), after about 2 min to boot and the 2 min margin).
-    const needS = 2 * (opts.profileSeconds + 120) + 240;
+    // Monitor session, installs and launches), after about 2 min to boot, 1 min to warm up, and the
+    // 2 min margin).
+    const needS = 2 * (opts.profileSeconds + 120) + 300;
     if (needS > opts.maxMinutes * 60) throw new Error(`--max-minutes ${opts.maxMinutes} is too short for one repeat with --profile-seconds ${opts.profileSeconds} (needs about ${Math.ceil(needS / 60)} min)`);
     // A wrong artifact must fail here, not after a billed Run has booted.
     channelVariants(opts.base);

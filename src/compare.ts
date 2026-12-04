@@ -2,7 +2,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
-import { sceneRootCount } from './ecp.js';
+import { activeAppId, sceneRootCount } from './ecp.js';
 import { escapeText, RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
@@ -57,6 +57,12 @@ export interface CompareBuildsOptions {
   rrmSeconds?: number;
   /** Longest wait for the scene after a launch. Default 90000. */
   sceneTimeoutMs?: number;
+  /**
+   * Before the first measurement, launch the base build without the profiler and wait for its scene
+   * (up to this many ms), so the first measured launch doesn't pay for a device just booted. 0 skips
+   * it. Default 240000.
+   */
+  warmUpMs?: number;
   /**
    * Epoch ms to finish by, such as the Run's cap less a margin. Before each build and repeat, the
    * comparison throws `out_of_time` if the longest one so far would overrun it.
@@ -225,11 +231,13 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const profileSeconds = o.profileSeconds ?? 30;
   const rrmSeconds = o.rrmSeconds ?? 20;
   const sceneTimeoutMs = o.sceneTimeoutMs ?? 90_000;
+  const warmUpMs = o.warmUpMs ?? 240_000;
   const thresholdPct = o.thresholdPct ?? 5;
   if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');
   if (!APP_ID.test(channelId)) throw new RunnerError('bad_input', 'channelId must be an app id such as dev');
   if (!intIn(profileSeconds, 1, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds and rrmSeconds must be whole seconds 1..600');
   if (!intIn(sceneTimeoutMs, 1, 600_000)) throw new RunnerError('bad_input', 'sceneTimeoutMs must be 1..600000');
+  if (!intIn(warmUpMs, 0, 600_000)) throw new RunnerError('bad_input', 'warmUpMs must be 0..600000');
   if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
@@ -252,8 +260,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
-  const waitForScene = async () => {
+  const waitForScene = async (timeoutMs = sceneTimeoutMs) => {
     const started = Date.now();
+    let last = 'no answer';
     for (;;) {
       // A device whose ECP call hangs must not stall the wait past its timeout.
       let timer: NodeJS.Timeout | undefined;
@@ -263,8 +272,12 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       ]);
       clearTimeout(timer);
       const roots = sceneRootCount(answer);
-      if (roots !== undefined && roots > 0) return;
-      if (Date.now() - started > sceneTimeoutMs) throw new RunnerError('scene_timeout', `no scene after ${sceneTimeoutMs} ms`);
+      if (roots !== undefined && roots > 0) return Date.now() - started;
+      last = roots === undefined ? 'no answer' : `${roots} root nodes`;
+      if (Date.now() - started > timeoutMs) {
+        const app = activeAppId(await o.device.ecp('query/active-app').catch(() => '')) ?? 'none';
+        throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app})`);
+      }
       await sleep(250);
     }
   };
@@ -346,6 +359,14 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   // waits, the profile, the Resource Monitor session with its wait for a flush (up to 75 s after
   // `rrmSeconds`), and 120 s for two installs, two launches, 503 retries and polling.
   const fullTryMs = (profileSeconds + rrmSeconds + 75 + 120) * 1000 + 2 * sceneTimeoutMs;
+  // A Cloud Device just booted sometimes runs no BrightScript on its first launches (live runs
+  // 47384032816 and 47409287084): warm it up once, without the profiler, before measuring anything.
+  if (warmUpMs > 0) {
+    await install(variants.base.plain, 'warm-up.zip');
+    await run(launch);
+    const tookMs = await waitForScene(warmUpMs);
+    log('warm-up', { seconds: Math.round(tookMs / 1000) });
+  }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
     for (const build of order) {
