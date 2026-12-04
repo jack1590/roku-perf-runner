@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeAppId, mediaState } from '../src/ecp.js';
+import { activeAppId, mediaState, sceneRootCount } from '../src/ecp.js';
 
 test('activeAppId reads the app id, and nothing on the Home screen', () => {
   const dev = '<?xml version="1.0" encoding="UTF-8" ?>\n<active-app>\n\t<app id="dev" type="appl" version="4.55.0">App</app>\n</active-app>\n';
@@ -50,5 +50,14 @@ test('readers return undefined for input that is not a string', () => {
   for (const x of [undefined, null, 5, {}, ['<app id="dev">']]) {
     assert.equal(activeAppId(x as unknown as string), undefined);
     assert.equal(mediaState(x as unknown as string), undefined);
+  }
+});
+
+test('sceneRootCount reads the root node count of query/sgnodes/roots', () => {
+  const up = '<?xml version="1.0" encoding="UTF-8" ?>\n<sgnodes>\n\t<channel-id>dev</channel-id>\n\t<Root_Nodes node-count="8">\n\t\t<Default children="0" />\n\t</Root_Nodes>\n</sgnodes>';
+  assert.equal(sceneRootCount(up), 8);
+  assert.equal(sceneRootCount('<sgnodes><Root_Nodes node-count="0"></Root_Nodes></sgnodes>'), 0);
+  for (const xml of ['', 'nope', '<Root_Nodes node-count="-1">', '<Root_Nodes node-count="1e9">', '<Root_Nodes node-count="12345678">', '<Root_Nodes>']) {
+    assert.equal(sceneRootCount(xml), undefined, xml);
   }
 });

@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.1.x (M0), M1 in progress. Flows, `compare`, profiler metrics and Resource Monitor metrics work. Comparing two builds in one call comes next in M1 (see `docs/ROADMAP.md`).
+Status: 0.1.x (M0), M1 in progress. Flows, metrics, the report and `compareBuilds` work. A CLI for CI steps comes next in M1 (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -41,6 +41,33 @@ const result = await runFlow(rce.instance(device), flow);
 `runFlow` takes any object with `keypress(key)` and `ecp(path, method)`, so a LAN device works with a small wrapper. Keys and channel ids are checked before anything is sent: a flow file can't reach other ECP paths.
 
 The `until` probes use two exported readers you can call on any ECP answer: `activeAppId(xml)` (the app id from `query/active-app`, `undefined` on the Home screen) and `mediaState(xml)` (the `state` from `query/media-player`: `play`, `pause`, `buffer`, `close`, …). Both return `undefined` for garbage.
+
+## Compare two builds
+
+```js
+import { readFileSync } from 'node:fs';
+import { compareBuilds, reportMarkdown } from 'roku-perf-runner';
+
+// `instance` is a running roku-rce RceInstance; `target` is the same device for roku-perf.
+const { report } = await compareBuilds({
+  device: instance,
+  target: { instanceUrl, token },
+  base: readFileSync('previous.zip'),
+  head: readFileSync('candidate.zip'),
+  flow: { name: 'browse', steps: [{ press: 'Down', times: 6, gapMs: 1000 }, { press: 'Up', times: 6, gapMs: 1000 }] },
+  outDir: 'out',
+  repeats: 3, // default
+  rceStartedAtMs: runStartedAt, // optional: puts the RCE minutes in the report
+});
+console.log(reportMarkdown(report));
+process.exitCode = report.ok ? 0 : 1;
+```
+
+Pass one channel zip per build. For each repeat (base and head in ABBA order) it:
+1. installs the build with the profiler keys (roku-perf's `withBsprof`), launches it, waits until ECP shows the scene, and profiles one run of the flow (`profileSeconds`, default 20; the flow must end first);
+2. installs the build with every `bsprof_*` line removed, launches it, waits for the scene, and loops the flow for a whole Resource Monitor session (about 60 s). A profiler build with no profiler client can take about 60 s to show its scene, and the profiler adds its own overhead.
+
+Only samples taken while the flow looped count, and the report needs every profiler metric and every Resource Monitor panel in every repeat (see Report). The flow should end where it began, so it can loop. Expect about 2 minutes per build and repeat on a Cloud Device. `compareBuilds` throws `flow_failed` or `scene_timeout`; device and capture errors pass through. `channelVariants(zip)` gives the two installs on their own.
 
 ## Metrics from a profile
 
@@ -125,11 +152,15 @@ reportMarkdown(report); // **FAIL**: 1 worse, 0 missing (threshold 5 %, …), th
 
 A metric is compared only if every repeat of both builds has it. A Resource Monitor panel in play (counted, or one of its metrics given) owes all its metrics, and needs samples in the window in every repeat; a repeat with no `panelCounts`, or no count for that panel, counts 0. Anything else is `missing`, even when both builds lack it: a gate can't vouch for a build it could not measure. `ok` is false when any metric is worse or missing, or when nothing was compared. Metric names must match `[A-Za-z0-9_.-]`, up to 64 characters. `RRM_PANEL_METRICS` lists each panel's metrics; panel keys in `panelCounts` must be its keys. Frame rate counts higher as better. The Markdown lists worse rows first, then the missing metrics, the panel counts and the RCE minutes.
 
-## Live smoke
+## Live runs
 
-`npm run live` starts one billed RCE Run (at most 15 min). It sideloads `test/fixtures/channel` with the profiler on, and runs a short flow while capturing a 15 s profile. Then it starts the channel again and captures a Resource Monitor session with every panel (about 60 s, see above). It checks that the session flushed, every panel has samples, and `bsprofMetrics` and `rrmMetrics` give the metrics the fixture channel should. It always stops the Run it started. Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+`npm run live` starts one billed RCE Run (at most 15 min). It sideloads `test/fixtures/channel` with the profiler on, and runs a short flow while capturing a 15 s profile. Then it starts the channel again and captures a Resource Monitor session with every panel (about 60 s, see above). It checks that the session flushed, every panel has samples, and `bsprofMetrics` and `rrmMetrics` give the metrics the fixture channel should.
 
-In GitHub it runs only by hand: the `Live smoke (RCE)` workflow from the Actions tab, or the `run-live` label on a PR. It uses the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
+`npm run live:compare -- aa` (or `ab`) starts one Run capped at 25 min and runs `compareBuilds` with 3 repeats: the fixture against itself (`aa`: every metric must be `same`, and the scene must be up in every repeat), or against a copy that does 100 times the work per key press (`ab`: `bsprof_cpu_us` must be `worse`). It writes `out/report.json` and `out/report.md`.
+
+Both always stop the Run they started (`scripts/rce-run.mjs`). Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). They need `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+
+In GitHub they run only by hand: the `Live smoke (RCE)` workflow from the Actions tab (input `mode`: `smoke`, `aa` or `ab`), or the `run-live` label on a PR (the smoke). They use the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
 
 ## License
 

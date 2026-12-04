@@ -1,10 +1,16 @@
-# Starts one billed RCE Run (at most 15 min, about $0.05) and always stops it. Manual only: run it
-# from the Actions tab, or add the `run-live` label to a PR (each labeling runs it once).
+# Starts one billed RCE Run (at most 15 min for the smoke, about $0.05; 25 min for a comparison) and always
+# stops it. Manual only: run it from the Actions tab, or add the `run-live` label to a PR (each labeling runs the smoke once).
 # Consumers such as a channel's release-candidate job call the library themselves.
 name: Live smoke (RCE)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'smoke, or compare the fixture with itself (aa) or with a slower copy (ab)'
+        type: choice
+        options: [smoke, aa, ab]
+        default: smoke
   pull_request:
     types: [labeled]
 
@@ -16,7 +22,8 @@ jobs:
     # Fork PRs get no secrets; the label check keeps other labels from starting a Run.
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A comparison's Run is capped at 25 min (scripts/live-compare.mjs); the smoke's at 15.
+    timeout-minutes: 35
     # One Run per Cloud Device at a time. On the job, so skipped label events never join the queue.
     concurrency:
       group: live-${{ vars.RCE_DEVICE }}
@@ -41,8 +48,11 @@ jobs:
           echo "c09ff84beb4c1d9b843c3d9dd484c7e4b9339571c9c136642c08446b901eca3a  $RUNNER_TEMP/rrm-dl/rrm.tar.gz" | sha256sum -c -
           sudo mkdir -p /opt/roku-resource-monitor
           sudo tar -xzf "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" --strip-components=1 -C /opt/roku-resource-monitor
-      - run: npm run live
+      - name: Live run
+        run: |
+          if [ "$MODE" = smoke ]; then npm run live; else npm run live:compare -- "$MODE"; fi
         env:
+          MODE: ${{ inputs.mode || 'smoke' }}
           RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
           RCE_DEV_PASSWORD: ${{ secrets.RCE_DEV_PASSWORD }}
           RCE_DEVICE: ${{ vars.RCE_DEVICE }}
@@ -65,6 +75,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-smoke
+          name: live-${{ inputs.mode || 'smoke' }}
           path: out/
           if-no-files-found: ignore
