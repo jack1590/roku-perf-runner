@@ -538,6 +538,9 @@ test('channelVariants refuses names fflate would merge or drop, and flagged name
   assert.throws(() => channelVariants(clash), (e) => e instanceof RunnerError && /two entries|clashing/.test(e.message));
   const twice = rawZip([MANIFEST, [Buffer.from('a.png'), Buffer.from('a'), false], [Buffer.from('a.png'), Buffer.from('b'), false]]);
   assert.throws(() => channelVariants(twice), (e) => e instanceof RunnerError && /two entries/.test(e.message));
+  // Different fflate keys (`café.png` flagged, `cafÃ©.png` not), one real name.
+  const sameReal = rawZip([MANIFEST, [Buffer.from('caf\u00e9.png'), Buffer.from('a'), true], [Buffer.from('caf\u00e9.png'), Buffer.from('b'), false]]);
+  assert.throws(() => channelVariants(sameReal), (e) => e instanceof RunnerError && /two entries/.test(e.message));
   const proto = rawZip([MANIFEST, [Buffer.from('__proto__'), Buffer.from('a'), false]]);
   assert.throws(() => channelVariants(proto), (e) => e instanceof RunnerError && /clashing/.test(e.message));
   const flaggedBad = rawZip([MANIFEST, [Buffer.from([0x63, 0x61, 0x66, 0xff, 0x2e, 0x70, 0x6e, 0x67]), Buffer.from('a'), true]]);
