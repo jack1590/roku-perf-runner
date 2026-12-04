@@ -190,3 +190,9 @@ test('rrmPanelCounts counts the same series rrmMetrics reads first for each pane
   const c = rrmPanelCounts(session({ channel_system_memory_usage: [{ used: null, anon: 5 }, { used: 7, anon: 6 }] }));
   assert.equal(c.memory, 1);
 });
+
+test('rrmMetrics: an object sample with no groups is idle, not broken', () => {
+  const m = rrmMetrics(session({ bs_objects: [{ timestamp: 1 }, { groups: [{ objects_count: 4, objects_memory: 40 }] }, { groups: null }] }));
+  assert.deepEqual(m, { rrm_bs_objects_peak: 4, rrm_bs_objects_bytes_peak: 40 });
+  assert.equal(rrmPanelCounts(session({ bs_objects: [{ timestamp: 1 }, { groups: [] }] })).object_byte_count, 1);
+});

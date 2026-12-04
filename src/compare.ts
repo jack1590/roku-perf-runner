@@ -15,8 +15,11 @@ const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
 const SCENE_POLL_MS = 5_000;
 const BSPROF_METRICS = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
 
-/** A device that can also sideload, such as a roku-rce `RceInstance`. */
-export type InstallDevice = Device & { install(zip: Buffer, fileName?: string): Promise<unknown> };
+/**
+ * A device that can also sideload, such as a roku-rce `RceInstance`. With `deleteDevChannel`, the
+ * old channel is deleted before each install, so what it left on the device is freed first.
+ */
+export type InstallDevice = Device & { install(zip: Buffer, fileName?: string): Promise<unknown>; deleteDevChannel?(): Promise<unknown> };
 
 export interface CompareBuildsOptions {
   device: InstallDevice;
@@ -138,6 +141,10 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const rrm = o.capture?.rrm ?? captureResourceMonitor;
   const launch: Flow = { name: 'launch', steps: [{ launch: channelId }, { until: { activeApp: channelId }, timeoutMs: 30_000 }] };
 
+  const install = async (zip: Buffer, fileName: string) => {
+    if (o.device.deleteDevChannel) await o.device.deleteDevChannel();
+    await o.device.install(zip, fileName);
+  };
   const run = async (f: Flow) => {
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
@@ -181,7 +188,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         throw new RunnerError('out_of_time', `${name} would end after the deadline (the longest build and repeat so far took ${Math.round(longestMs / 1000)} s)`);
       }
       // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
-      await o.device.install(variants[build].profile, `${name}-profile.zip`);
+      await install(variants[build].profile, `${name}-profile.zip`);
       await run(launch);
       const bsprofPath = path.join(o.outDir, `${name}.bsprof`);
       let profEnded: number | undefined;
@@ -203,7 +210,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       }
 
       // Resource Monitor: the plain install, with the flow looping until the session is saved.
-      await o.device.install(variants[build].plain, `${name}-plain.zip`);
+      await install(variants[build].plain, `${name}-plain.zip`);
       await run(launch);
       await waitForScene();
       const rrmPath = path.join(o.outDir, `${name}.rrm.json`);

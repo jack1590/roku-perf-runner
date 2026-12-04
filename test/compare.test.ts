@@ -38,6 +38,7 @@ function fakeDevice(sceneAfter = 0) {
         return '';
       },
       install: async (zip: Buffer) => void calls.push(`install ${manifestOf(zip).includes('bsprof_enable=1') ? 'profile' : 'plain'}`),
+      deleteDevChannel: async () => void calls.push('delete'),
     },
   };
 }
@@ -247,4 +248,12 @@ test('compareBuilds: captures that wrote no file fail the report closed', async 
   const { report } = await compareBuilds(opts);
   assert.equal(report.ok, false);
   assert.ok(report.missing.includes('bsprof_cpu_us') && report.missing.includes('rrm_cpu_pct_peak'));
+});
+
+test('compareBuilds deletes the old channel before every install', async () => {
+  const { opts, calls } = options({ repeats: 1 });
+  await compareBuilds(opts);
+  const seq = calls.filter((c) => c === 'delete' || c.startsWith('install'));
+  const oneBuild = ['delete', 'install profile', 'delete', 'install plain'];
+  assert.deepEqual(seq, [...oneBuild, ...oneBuild]);
 });
