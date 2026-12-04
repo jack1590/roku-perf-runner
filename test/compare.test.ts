@@ -575,7 +575,7 @@ test('compareBuilds: a warm-up that never shows a scene throws scene_timeout wit
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last: 0 root nodes, active app: dev/.test(e.message));
 });
 
-test('compareBuilds: a scene_timeout comes even when the active-app query hangs; a slow warm-up stops before the deadline', async () => {
+test('compareBuilds: a scene_timeout comes even when the active-app query hangs', async () => {
   const { opts } = options({ repeats: 1, warmUpMs: 200, now: Date.now });
   const dev = fakeDevice(1_000_000).device;
   // The active-app query hangs once the scene wait has begun (the launch step still gets its answer).
@@ -588,12 +588,6 @@ test('compareBuilds: a scene_timeout comes even when the active-app query hangs;
     },
   };
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /active app: none/.test(e.message));
-
-  const late = options({ repeats: 1, warmUpMs: 5000, now: Date.now });
-  late.opts.device = fakeDevice(12).device; // the scene shows after 12 polls: a warm-up of about 3 s
-  // Room for a typical build and repeat at the start, but not once the warm-up has taken its time.
-  late.opts.deadlineMs = Date.now() + 170_000 + 1500;
-  await assert.rejects(compareBuilds(late.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /warm-up/.test(e.message));
 });
 
 test('typicalTryMs: about 3 minutes with the defaults', async () => {

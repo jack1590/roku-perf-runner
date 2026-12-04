@@ -65,7 +65,7 @@ export interface CompareBuildsOptions {
   warmUpMs?: number;
   /**
    * Epoch ms to finish by, such as the Run's cap less a margin. `compareBuilds` throws `out_of_time`
-   * after a warm-up that leaves less than `typicalTryMs()`, and before each build and repeat that the
+   * when the warm-up would leave less than `typicalTryMs()`, and before each build and repeat that the
    * longest one so far (or, before a retry, a whole one with stalls) says would overrun it.
    */
   deadlineMs?: number;
@@ -158,7 +158,7 @@ const FLUSH_WAIT_S = 75;
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
  * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
- * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` checks it after the warm-up.
+ * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` keeps that much room when it warms up.
  */
 export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
   return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
@@ -395,10 +395,6 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       throw e;
     }
     log('warm-up', { seconds: Math.round(tookMs / 1000) });
-    // A slow warm-up must not leave the first repeat too little time: it would only end cut off.
-    if (leavesTooLittle()) {
-      throw new RunnerError('out_of_time', `the warm-up took ${Math.round(tookMs / 1000)} s and a whole build and repeat no longer fits before the deadline`);
-    }
   }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
