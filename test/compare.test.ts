@@ -237,3 +237,13 @@ test('compareBuilds hands over each repeat as it ends, and stops before a deadli
   const late = options({ now: Date.now, deadlineMs: Date.now() - 1, onRepeat: () => assert.fail('nothing should run') });
   await assert.rejects(compareBuilds(late.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
 });
+
+test('compareBuilds: captures that wrote no file fail the report closed', async () => {
+  const { opts } = options({ repeats: 1 });
+  opts.capture!.bsprof = async (o) => ({ path: o.out, bytes: 0, endedBy: 'device', homeStatus: 200 }) as never;
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = (o) => rrm(o).then((r) => ({ ...r, path: `${o.outFile}.never-written` }));
+  const { report } = await compareBuilds(opts);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes('bsprof_cpu_us') && report.missing.includes('rrm_cpu_pct_peak'));
+});

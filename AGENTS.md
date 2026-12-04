@@ -56,14 +56,15 @@ npm ci
 npm run build          # tsc -> dist/
 npm test               # tsc -p tsconfig.test.json, then node --test
 npm run lint           # type check of src and tests (no formatter, like roku-perf)
-npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed). Needs RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT
+npm run live           # scripts/live-smoke.mjs: STARTS AN RCE RUN (billed, cap 15 min). Needs RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT
+npm run live:compare -- aa|ab  # scripts/live-compare.mjs: STARTS AN RCE RUN (billed, cap 25 min). Same variables
 ```
 
 ## Rules
 
 - **Untrusted input:** ECP XML answers, Resource Monitor session files, `.bsprof` files, flow files a caller passes, and RCE API answers. Readers never throw on garbage and never loop on a count the input claims; each new reader gets a test with garbage, truncated input and inflated counts.
 - **RCE token:** only roku-rce and roku-perf send it, after their `assertTokenUrl` checks. Never put it on a command line, in a log, an artifact or an error message.
-- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual only: `workflow_dispatch`, or the owner adding the `run-live` label to a same-repo PR (each labeling starts one Run). Ask the owner before anything that starts more Runs.
+- **RCE costs:** a Cloud Device Run bills per minute and the trial is limited. Unit tests never start a Run. `npm run live`, `npm run live:compare` and the `live` workflow start exactly one Run with a `maxRuntime` cap and stop it in `finally`. The `live` workflow is manual only: `workflow_dispatch`, or the owner adding the `run-live` label to a same-repo PR (each labeling starts one Run). Ask the owner before anything that starts more Runs.
 - **No exhaustion payloads:** never write or quote CPU- or memory-exhaustion inputs. Use work counters on small N.
 - **Downloaded artifacts are untrusted:** each goes in its own empty directory and is never executed. Python that reads them runs with `-I`.
 - **Dependencies:** check the stdlib and the existing dependencies first. A new one needs a reason in the PR.

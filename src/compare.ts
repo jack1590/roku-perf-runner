@@ -95,6 +95,14 @@ export function channelVariants(zip: Buffer): { profile: Buffer; plain: Buffer }
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// A capture that wrote no file reads as empty, which the readers turn into no metrics: the report fails closed.
+const readOrEmpty = (p: string) => {
+  try {
+    return readFileSync(p);
+  } catch {
+    return Buffer.alloc(0);
+  }
+};
 const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
 
 /**
@@ -134,7 +142,12 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const started = Date.now();
     for (;;) {
       // A device whose ECP call hangs must not stall the wait past its timeout.
-      const answer = await Promise.race([o.device.ecp('query/sgnodes/roots').catch(() => ''), sleep(SCENE_POLL_MS).then(() => '')]);
+      let timer: NodeJS.Timeout | undefined;
+      const answer = await Promise.race([
+        o.device.ecp('query/sgnodes/roots').catch(() => ''),
+        new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
+      ]);
+      clearTimeout(timer);
       const roots = sceneRootCount(answer);
       if (roots !== undefined && roots > 0) return;
       if (Date.now() - started > sceneTimeoutMs) throw new RunnerError('scene_timeout', `no scene after ${sceneTimeoutMs} ms`);
@@ -207,9 +220,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       }
       const s = await session;
       const window = { fromMs, toMs: endedAt ?? now() };
-      const file = readFileSync(s.path);
+      const file = readOrEmpty(s.path);
       // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
-      const metrics = { ...bsprofMetrics(readFileSync(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
+      const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
       const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
       const record: RepeatRecord = { build, repeat: i + 1, bsprofPath, rrmPath: s.path, rrmFlushed: s.flushed, window, metrics, panelCounts };
       records.push(record);
