@@ -1,4 +1,5 @@
 import { analyzeCpu, analyzeMemory, buildHeaderInfo, buildParseStats, parseBsprof } from 'bsprof-cli';
+import { RunnerError } from './errors.js';
 import { median } from './stats.js';
 
 /** One number per metric name, from one capture. `compare()` takes arrays of these per build. */
@@ -42,7 +43,7 @@ const renderMedian = (xs: number[]): number => {
   const rendered = xs.filter((x) => x > 0);
   return rendered.length ? median(rendered) : 0;
 };
-type Stat = 'median' | 'renderMedian' | 'peak' | 'sum';
+type Stat = 'median' | 'renderMedian' | 'peak' | 'mean';
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const groupSum = (s: Sample, field: string): number | undefined => {
   if (!Array.isArray(s.groups)) return NaN;
@@ -55,62 +56,120 @@ const groupSum = (s: Sample, field: string): number | undefined => {
   return total;
 };
 
-// [metric prefix, `session.live` key, value of one sample, stats]. The metric name ends in `_median`
-// (`median`, `renderMedian`) or `_peak`; a `sum` is a total over the session and adds no suffix.
-const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown, readonly Stat[]]> = [
-  ['rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
-  ['rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
-  ['rrm_cpu_pct', 'channel_cpu_usage', (s) => s.total, ['median', 'peak']],
-  ['rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
-  ['rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
-  ['rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
-  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['renderMedian']],
-  ['rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
-  ['rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['sum']],
-  ['rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['sum']],
-  ['rrm_bs_objects', 'bs_objects', (s) => groupSum(s, 'objects_count'), ['peak']],
-  ['rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
+// [panel, metric prefix, `session.live` key, value of one sample, stats]. The metric name ends in
+// `_median` (`median`, `renderMedian`), `_peak` or `_mean`. Panels use roku-perf's `RRM_PANELS` names.
+const RRM_SERIES: ReadonlyArray<readonly [string, string, string, (s: Sample) => unknown, readonly Stat[]]> = [
+  ['memory', 'rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
+  ['memory', 'rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
+  ['cpu', 'rrm_cpu_pct', 'channel_cpu_usage', (s) => s.total, ['median', 'peak']],
+  ['graphics_memory', 'rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
+  ['scenegraph_nodes', 'rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
+  ['scenegraph_nodes', 'rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
+  ['frame_rate', 'rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['renderMedian']],
+  ['registry_usage', 'rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
+  // Per sample, not a total: a total would grow with the window, which differs between repeats.
+  ['sgrendezvous', 'rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['mean']],
+  ['sgrendezvous', 'rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['mean']],
+  ['object_byte_count', 'rrm_bs_objects', 'bs_objects', (s) => groupSum(s, 'objects_count'), ['peak']],
+  ['object_byte_count', 'rrm_bs_objects_bytes', 'bs_objects', (s) => groupSum(s, 'objects_memory'), ['peak']],
 ];
+const metricName = (prefix: string, stat: Stat) => `${prefix}_${stat === 'renderMedian' ? 'median' : stat}`;
+
+/** The metrics `rrmMetrics` gives for each Resource Monitor panel, by roku-perf's `RRM_PANELS` names. */
+export const RRM_PANEL_METRICS: Readonly<Record<string, readonly string[]>> = (() => {
+  const out: Record<string, string[]> = {};
+  for (const [panel, prefix, , , stats] of RRM_SERIES) (out[panel] ??= []).push(...stats.map((st) => metricName(prefix, st)));
+  return out;
+})();
+
+/** Epoch milliseconds, both ends inclusive: only samples whose `timestamp` falls inside count. */
+export interface SampleWindow {
+  fromMs: number;
+  toMs: number;
+}
+
+function checkWindow(w: SampleWindow | undefined): void {
+  if (w !== undefined && !(Number.isFinite(w?.fromMs) && Number.isFinite(w?.toMs) && w.fromMs <= w.toMs)) {
+    throw new RunnerError('bad_input', 'window needs finite fromMs <= toMs');
+  }
+}
+
+function parseLive(buf: Buffer): Record<string, unknown> | undefined {
+  try {
+    if (buf.length > MAX_JSON_BYTES) return undefined;
+    const live: unknown = JSON.parse(buf.toString('utf8'))?.session?.live;
+    return typeof live === 'object' && live !== null && !Array.isArray(live) ? (live as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The values of one series inside the window; `undefined` when the series is missing, too long or broken. */
+function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Sample) => unknown, w: SampleWindow | undefined): number[] | undefined {
+  const series = Object.hasOwn(live, key) ? live[key] : undefined;
+  if (!Array.isArray(series) || series.length > MAX_SAMPLES) return undefined;
+  const values: number[] = [];
+  for (const s of series) {
+    const sample = typeof s === 'object' && s !== null && !Array.isArray(s) ? (s as Sample) : undefined;
+    if (w) {
+      const t = num(sample?.timestamp);
+      if (t === undefined || t < w.fromMs || t > w.toMs) continue;
+    }
+    const raw = sample ? pick(sample) : 'bad';
+    if (raw === null || raw === undefined) continue;
+    const v = num(raw);
+    if (v === undefined) return undefined;
+    values.push(v);
+  }
+  return values;
+}
 
 /**
- * Median, peak or total per panel of a Roku Resource Monitor session file. Samples with no value
- * (the panel reports `null` while idle) are left out. A series that is missing, not an array, too
- * long, or holds a sample with a value that is not a number is skipped, so `compare()` lists its
- * metrics as missing. Frame rate counts only samples that rendered frames (0 if none did). Medians and totals cover
- * the whole file (about 60 s: headless Resource Monitor saves on a 60 s timer).
+ * Median, peak or mean per sample for each panel of a Roku Resource Monitor session file, optionally
+ * only from the samples inside `window`. Samples with no value (the panel reports `null` while idle)
+ * are left out, and samples outside the window are not read. A series that is missing, not an array,
+ * too long, or holds a sample in the window whose value is not a number is skipped, so `compare()`
+ * lists its metrics as missing. Frame rate counts only samples that rendered frames (0 if none did).
+ * Without a window, every stat covers the whole file (about 60 s: headless Resource Monitor saves on
+ * a 60 s timer).
  */
-export function rrmMetrics(buf: Buffer): Metrics {
-  let live: unknown;
-  try {
-    if (buf.length > MAX_JSON_BYTES) return {};
-    live = JSON.parse(buf.toString('utf8'))?.session?.live;
-  } catch {
-    return {};
-  }
-  if (typeof live !== 'object' || live === null || Array.isArray(live)) return {};
+export function rrmMetrics(buf: Buffer, window?: SampleWindow): Metrics {
+  checkWindow(window);
+  const live = parseLive(buf);
+  if (!live) return {};
   const out: Metrics = {};
-  for (const [name, key, pick, stats] of RRM_SERIES) {
-    const series = Object.hasOwn(live, key) ? (live as Record<string, unknown>)[key] : undefined;
-    if (!Array.isArray(series) || series.length > MAX_SAMPLES) continue;
-    const values: number[] = [];
-    let bad = false;
-    for (const s of series) {
-      const raw = typeof s === 'object' && s !== null && !Array.isArray(s) ? pick(s as Sample) : 'bad';
-      if (raw === null || raw === undefined) continue;
-      const v = num(raw);
-      if (v === undefined) { bad = true; break; }
-      values.push(v);
-    }
-    if (bad || values.length === 0) continue;
+  for (const [, name, key, pick, stats] of RRM_SERIES) {
+    const values = seriesValues(live, key, pick, window);
+    if (!values?.length) continue;
     for (const stat of stats) {
-      const [metric, v] =
-        stat === 'median' ? [`${name}_median`, median(values)]
-        : stat === 'renderMedian' ? [`${name}_median`, renderMedian(values)]
-        : stat === 'peak' ? [`${name}_peak`, values.reduce((a, b) => Math.max(a, b))]
-        : [name, values.reduce((a, b) => a + b, 0)];
-      // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.
+      const v =
+        stat === 'median' ? median(values)
+        : stat === 'renderMedian' ? renderMedian(values)
+        : stat === 'peak' ? values.reduce((a, b) => Math.max(a, b))
+        : values.reduce((a, b) => a + b, 0) / values.length;
+      const metric = metricName(name, stat);
+      // Huge finite samples can still overflow a mean or a median to Infinity, which compare() refuses.
       if (Number.isFinite(v)) out[metric] = v;
     }
   }
+  return out;
+}
+
+// The series that stands for each panel when counting samples: the panel's first row in RRM_SERIES.
+const PANEL_SERIES: Readonly<Record<string, readonly [string, (s: Sample) => unknown]>> = (() => {
+  const out: Record<string, readonly [string, (s: Sample) => unknown]> = {};
+  for (const [panel, , key, pick] of RRM_SERIES) out[panel] ??= [key, pick];
+  return out;
+})();
+
+/**
+ * How many samples with a value each Resource Monitor panel has, inside `window` if given. A panel
+ * that is missing or broken counts 0. Pass the counts to `buildReport` with the metrics.
+ */
+export function rrmPanelCounts(buf: Buffer, window?: SampleWindow): Record<string, number> {
+  checkWindow(window);
+  const live = parseLive(buf);
+  const out: Record<string, number> = {};
+  for (const [panel, [key, pick]] of Object.entries(PANEL_SERIES)) out[panel] = (live && seriesValues(live, key, pick, window)?.length) || 0;
   return out;
 }

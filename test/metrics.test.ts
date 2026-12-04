@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bsprofMetrics, rrmMetrics, HIGHER_IS_BETTER } from '../src/metrics.js';
+import { bsprofMetrics, rrmMetrics, rrmPanelCounts, HIGHER_IS_BETTER, RRM_PANEL_METRICS } from '../src/metrics.js';
 import { compare } from '../src/stats.js';
 
 // A real profile: the fixture channel on an RCE Cloud Device, from the M0 live smoke (run 47229345768).
@@ -57,8 +57,8 @@ test('rrmMetrics reads the median and peak of each panel', () => {
     rrm_nodes_bytes_peak: 11944,
     rrm_fps_median: 10.154992,
     rrm_registry_bytes_peak: 32768,
-    rrm_rendezvous_count: 1,
-    rrm_rendezvous_time: 155,
+    rrm_rendezvous_count_mean: 1 / 61,
+    rrm_rendezvous_time_mean: 155 / 61,
     rrm_bs_objects_peak: 10,
     rrm_bs_objects_bytes_peak: 1088,
   });
@@ -100,16 +100,16 @@ test('HIGHER_IS_BETTER names only metrics that rrmMetrics or bsprofMetrics give'
   for (const k of HIGHER_IS_BETTER) assert.ok(names.has(k), k);
 });
 
-// A small session built by hand, where median, peak and total all differ.
+// A small session built by hand, where median, peak and mean all differ.
 const session = (live: Record<string, unknown>) => Buffer.from(JSON.stringify({ session: { live } }));
 
-test('rrmMetrics: medians leave out empty and 0 fps samples; totals add up, peaks take the largest', () => {
+test('rrmMetrics: medians leave out empty and 0 fps samples; means are per sample, peaks take the largest', () => {
   const m = rrmMetrics(session({
     graphics_rendering_frame_rate: [{ fps: null }, { fps: 0 }, { fps: null }, { fps: 30 }, { fps: 50 }, { fps: 60 }],
     channel_cpu_usage: [{ total: null }, { total: 1 }, { total: 9 }, { total: 2 }],
     sgrendezvous: [{ count: 2, total_time: 10 }, { count: 0, total_time: 0 }, { count: 3, total_time: 5 }],
   }));
-  assert.deepEqual(m, { rrm_fps_median: 50, rrm_cpu_pct_median: 2, rrm_cpu_pct_peak: 9, rrm_rendezvous_count: 5, rrm_rendezvous_time: 15 });
+  assert.deepEqual(m, { rrm_fps_median: 50, rrm_cpu_pct_median: 2, rrm_cpu_pct_peak: 9, rrm_rendezvous_count_mean: 5 / 3, rrm_rendezvous_time_mean: 5 });
 });
 
 test('rrmMetrics: a sample that is an array, or groups that are not an array, make the panel bad', () => {
@@ -131,7 +131,62 @@ test('rrmMetrics: a session that never rendered a frame gives a frame rate of 0,
   assert.deepEqual(rrmMetrics(session({ graphics_rendering_frame_rate: [{ fps: null }, { fps: 0 }, { fps: 0 }] })), { rrm_fps_median: 0 });
 });
 
-test('rrmMetrics drops a total or median that overflows to Infinity', () => {
+test('rrmMetrics drops a mean or median that overflows to Infinity', () => {
   const m = rrmMetrics(session({ sgrendezvous: [{ count: 1e308, total_time: 1 }, { count: 1e308, total_time: 2 }], channel_cpu_usage: [{ total: 1e308 }, { total: 1e308 }] }));
-  assert.deepEqual(m, { rrm_rendezvous_time: 3, rrm_cpu_pct_peak: 1e308 });
+  assert.deepEqual(m, { rrm_rendezvous_time_mean: 1.5, rrm_cpu_pct_peak: 1e308 });
+});
+
+// The fixture session's first sample time (metadata.started_at).
+const T0 = 1796388353156;
+
+test('rrmMetrics with a window uses only the samples taken inside it', () => {
+  const m = rrmMetrics(rrm, { fromMs: T0 + 47_000, toMs: T0 + 70_000 });
+  assert.equal(m.rrm_memory_used_bytes_median, (49291264 + 54005760) / 2);
+  assert.equal(m.rrm_memory_used_bytes_peak, 54018048);
+  assert.equal(m.rrm_cpu_pct_median, (0.5 + 3.1) / 2);
+  assert.equal(m.rrm_cpu_pct_peak, 4.5);
+  assert.equal(m.rrm_fps_median, (10.154992 + 9.285511) / 2);
+});
+
+test('rrmMetrics with a window leaves out samples with no timestamp; bounds are inclusive', () => {
+  const m = rrmMetrics(session({ channel_cpu_usage: [{ total: 9 }, { timestamp: 'x', total: 8 }, { timestamp: 100, total: 1 }, { timestamp: 200, total: 3 }, { timestamp: 201, total: 7 }] }), { fromMs: 100, toMs: 200 });
+  assert.deepEqual(m, { rrm_cpu_pct_median: 2, rrm_cpu_pct_peak: 3 });
+});
+
+test('rrmPanelCounts: samples with a value per panel, in the window or in the whole session', () => {
+  assert.deepEqual(rrmPanelCounts(rrm), { memory: 59, graphics_memory: 63, cpu: 59, scenegraph_nodes: 61, frame_rate: 11, registry_usage: 2, sgrendezvous: 61, object_byte_count: 61 });
+  assert.deepEqual(rrmPanelCounts(rrm, { fromMs: T0, toMs: T0 + 13_000 }), { memory: 13, graphics_memory: 14, cpu: 13, scenegraph_nodes: 13, frame_rate: 1, registry_usage: 1, sgrendezvous: 13, object_byte_count: 13 });
+});
+
+test('rrmPanelCounts: a missing or broken panel counts 0, and garbage gives all zeros', () => {
+  const c = rrmPanelCounts(session({ channel_cpu_usage: [{ total: 1 }, { total: 'x' }], channel_system_memory_usage: [{ used: 5 }] }));
+  assert.equal(c.cpu, 0);
+  assert.equal(c.memory, 1);
+  assert.equal(c.frame_rate, 0);
+  assert.deepEqual(Object.values(rrmPanelCounts(Buffer.from('nope'))), [0, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('a bad window is refused', () => {
+  for (const w of [{ fromMs: 5, toMs: 1 }, { fromMs: Number.NaN, toMs: 1 }, { fromMs: 0 }]) {
+    assert.throws(() => rrmMetrics(rrm, w as never), /window/);
+    assert.throws(() => rrmPanelCounts(rrm, w as never), /window/);
+  }
+});
+
+test('RRM_PANEL_METRICS lists exactly what rrmMetrics gives, and rrmPanelCounts counts exactly those panels', () => {
+  assert.deepEqual(Object.keys(rrmMetrics(rrm)).sort(), Object.values(RRM_PANEL_METRICS).flat().sort());
+  assert.deepEqual(Object.keys(rrmPanelCounts(rrm)).sort(), Object.keys(RRM_PANEL_METRICS).sort());
+});
+
+test('rrmPanelCounts on a cut-short file gives all zeros; an over-long series counts 0', () => {
+  assert.deepEqual(Object.values(rrmPanelCounts(rrm.subarray(0, rrm.length - 10))), [0, 0, 0, 0, 0, 0, 0, 0]);
+  const c = rrmPanelCounts(session({ channel_cpu_usage: Array.from({ length: 86_401 }, () => ({ total: 1 })), channel_system_memory_usage: [{ used: 1 }] }));
+  assert.equal(c.cpu, 0);
+  assert.equal(c.memory, 1);
+});
+
+test('rrmPanelCounts counts the same series rrmMetrics reads first for each panel', () => {
+  // memory is counted from `used`: a session with only `anon` values gives no `used` count.
+  const c = rrmPanelCounts(session({ channel_system_memory_usage: [{ used: null, anon: 5 }, { used: 7, anon: 6 }] }));
+  assert.equal(c.memory, 1);
 });

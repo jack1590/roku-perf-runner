@@ -62,10 +62,10 @@ import { rrmMetrics, HIGHER_IS_BETTER } from 'roku-perf-runner';
 
 rrmMetrics(readFileSync('out/smoke-rrm.json'));
 // { rrm_memory_used_bytes_median: 49057792, rrm_memory_used_bytes_peak: 54018048, rrm_cpu_pct_peak: 4.5,
-//   rrm_texture_bytes_peak: 19869696, rrm_nodes_peak: 3, rrm_fps_median: 10.15, rrm_rendezvous_count: 1, … }
+//   rrm_texture_bytes_peak: 19869696, rrm_nodes_peak: 3, rrm_fps_median: 10.15, rrm_rendezvous_count_mean: 0.016, … }
 ```
 
-Reads the session file from roku-perf's `captureResourceMonitor`. Each panel gives its median, its peak, or its total over the session:
+Reads the session file from roku-perf's `captureResourceMonitor`. Each panel gives its median, its peak, or its mean per sample (so it doesn't grow with a longer window):
 
 | Metric | Panel | Unit |
 |---|---|---|
@@ -76,12 +76,20 @@ Reads the session file from roku-perf's `captureResourceMonitor`. Each panel giv
 | `rrm_nodes_peak`, `rrm_nodes_bytes_peak` | scenegraph_nodes | nodes, bytes |
 | `rrm_fps_median` | frame_rate | frames/s |
 | `rrm_registry_bytes_peak` | registry_usage | bytes |
-| `rrm_rendezvous_count`, `rrm_rendezvous_time` | sgrendezvous, total | count, as reported |
+| `rrm_rendezvous_count_mean`, `rrm_rendezvous_time_mean` | sgrendezvous, per sample | count, as reported |
 | `rrm_bs_objects_peak`, `rrm_bs_objects_bytes_peak` | object_byte_count, all groups | objects, bytes |
 
 Samples with no value are left out, and so are frame-rate samples of 0 (a still screen renders no frames). A session that never rendered a frame gives `rrm_fps_median: 0`. A panel that is missing, or holds a sample or value of the wrong type, gives no metrics, so `compare` lists them as `missing`. Pass `HIGHER_IS_BETTER` to `compare` as `higherIsBetter`.
 
-On Linux, headless Resource Monitor saves its file on a 60 s timer, so a session holds about 60 s of samples whatever `seconds` asks for. Medians and totals cover that whole file. In one run on a Cloud Device, the node, object, texture and rendezvous panels first reported about 50 s into the session, while memory and CPU reported from the start: run a flow long enough, and compare peaks for those panels. A metric that is 0 in the base build (often rendezvous) gives `deltaPct` ±`Infinity` against any other head value.
+Headless Resource Monitor saves its file on a 60 s timer, so a session holds about 60 s of samples whatever `seconds` asks for. To use only the samples taken while your flow ran, pass a window in epoch milliseconds (both ends inclusive). `rrmPanelCounts` says how many samples each panel had in it:
+
+```js
+const window = { fromMs: flowStart, toMs: flowEnd };
+rrmMetrics(file, window);
+rrmPanelCounts(file, window); // { memory: 13, cpu: 13, frame_rate: 1, … }
+```
+
+A channel built with the profiler on (`bsprof_data_dest=network`) can take about 60 s to show its scene when no profiler client connects. Capture Resource Monitor sessions on a build without the profiler keys. A metric that is 0 in the base build (often rendezvous) gives `deltaPct` ±`Infinity` against any other head value.
 
 ## Compare
 
@@ -98,6 +106,24 @@ const { rows, missing } = compare(
 ```
 
 Each metric's median is compared. A change within `thresholdPct` (inclusive) is `same`. Smaller is better unless the metric is in `higherIsBetter`. Metrics only one build has are listed in `missing`. A zero base gives `deltaPct` ±`Infinity`, which `JSON.stringify` writes as `null`.
+
+## Report
+
+```js
+import { buildReport, reportMarkdown } from 'roku-perf-runner';
+
+const report = buildReport({
+  base: [{ metrics: rrmMetrics(a1, w1), panelCounts: rrmPanelCounts(a1, w1) } /* , one per repeat */],
+  head: [{ metrics: rrmMetrics(b1, w2), panelCounts: rrmPanelCounts(b1, w2) }],
+  thresholdPct: 5,
+  rceMinutes: 6.5, // optional, shown in the report
+  expected: ['bsprof_cpu_us'], // optional: metrics that must be there
+});
+report.ok; // false when any metric is worse or missing
+reportMarkdown(report); // **FAIL**: 1 worse, 0 missing (threshold 5 %, …), then a table
+```
+
+A metric is compared only if every repeat of both builds has it. A Resource Monitor panel in play (counted, or one of its metrics given) owes all its metrics, and needs samples in the window in every repeat; a repeat with no `panelCounts`, or no count for that panel, counts 0. Anything else is `missing`, even when both builds lack it: a gate can't vouch for a build it could not measure. `ok` is false when any metric is worse or missing, or when nothing was compared. Metric names must match `[A-Za-z0-9_.-]`, up to 64 characters. `RRM_PANEL_METRICS` lists each panel's metrics; panel keys in `panelCounts` must be its keys. Frame rate counts higher as better. The Markdown lists worse rows first, then the missing metrics, the panel counts and the RCE minutes.
 
 ## Live smoke
 

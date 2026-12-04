@@ -18,7 +18,8 @@ src/
   ecp.ts          tiny readers for ECP XML answers (active app, media player state)
   stats.ts        median() and compare(): per-metric verdicts
   errors.ts       RunnerError (bad_flow, bad_input)
-  metrics.ts      bsprofMetrics(), rrmMetrics(): compare() samples from a .bsprof or an RRM session
+  metrics.ts      bsprofMetrics(), rrmMetrics(), rrmPanelCounts(): compare() samples from a .bsprof or an RRM session
+  report.ts       buildReport(), reportMarkdown(): the verdict over repeats of two builds
 test/             node:test suites; fixtures/channel is a minimal dev channel for live runs
 scripts/          live-smoke.mjs: starts one RCE Run, runs a flow, captures, always stops
 docs/             ROADMAP.md, superpowers/plans/
