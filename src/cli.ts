@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { compareBuilds } from './compare.js';
@@ -31,13 +31,16 @@ const whole = (v: string | undefined, name: string, def: number, lo: number, hi:
 };
 
 /**
- * Runs the CLI and returns its exit code. `env` is read for the RCE settings, and the token and
- * password are removed from it first, so no child process (zip, Resource Monitor) inherits them.
+ * Runs the CLI and returns its exit code. `env` is read for the RCE settings. The token and password
+ * are removed from `env` and from `process.env` first: child processes (Resource Monitor) start with
+ * `process.env`, and the token reaches Resource Monitor through the capture target instead.
  */
 export async function main(argv: string[], env: Record<string, string | undefined> = process.env, deps: CliDeps = DEFAULTS): Promise<number> {
   const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: device, RCE_SNAPSHOT: snapshot } = env;
-  delete env.RCE_TOKEN;
-  delete env.RCE_DEV_PASSWORD;
+  for (const e of [env, process.env]) {
+    delete e.RCE_TOKEN;
+    delete e.RCE_DEV_PASSWORD;
+  }
   const { log } = deps;
 
   let opts;
@@ -64,7 +67,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     if (positionals.length !== 1 || positionals[0] !== 'compare') throw new Error('the only command is compare');
     if (!values.base || !values.head || !values.flow) throw new Error('compare needs --base, --head and --flow');
     if (!token || !devPassword || !device || !snapshot) throw new Error('set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT');
-    const threshold = values.threshold === undefined ? 5 : Number(values.threshold);
+    const threshold = values.threshold === undefined ? 5 : /\S/.test(values.threshold) ? Number(values.threshold) : Number.NaN;
     if (!(Number.isFinite(threshold) && threshold >= 0)) throw new Error('--threshold must be a number >= 0');
     opts = {
       base: readFileSync(values.base),
@@ -81,35 +84,51 @@ export async function main(argv: string[], env: Record<string, string | undefine
     return 2;
   }
 
-  mkdirSync(opts.out, { recursive: true });
   let report: Report | undefined;
-  const { passed, stopped } = await deps.runOnRce(
-    { token, devPassword, device, snapshot, maxRuntimeS: opts.maxMinutes * 60, log },
-    async ({ instance, target, startedAtMs }) => {
-      ({ report } = await deps.compareBuilds({
-        device: instance,
-        target,
-        base: opts.base,
-        head: opts.head,
-        flow: opts.flow,
-        outDir: opts.out,
-        repeats: opts.repeats,
-        thresholdPct: opts.threshold,
-        profileSeconds: opts.profileSeconds,
-        rceStartedAtMs: startedAtMs,
-        // Stop with what was measured, 2 min before the Run's cap.
-        deadlineMs: startedAtMs + (opts.maxMinutes * 60 - 120) * 1000,
-        onRepeat: (r) => appendFileSync(path.join(opts.out, 'repeats.jsonl'), `${JSON.stringify(r)}\n`),
-        log: (event, data) => log(`${event} ${JSON.stringify(data)}`),
-      }));
-      const md = reportMarkdown(report);
-      writeFileSync(path.join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-      writeFileSync(path.join(opts.out, 'report.md'), md);
-      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `## roku-perf-runner\n\n${md}`);
-      log(md);
-      return true;
-    },
-  );
+  let result: { passed: boolean; stopped: boolean };
+  try {
+    mkdirSync(opts.out, { recursive: true });
+    // Files from an earlier run must not be read or uploaded as this one's.
+    for (const f of ['repeats.jsonl', 'report.json', 'report.md']) rmSync(path.join(opts.out, f), { force: true });
+    result = await deps.runOnRce(
+      { token, devPassword, device, snapshot, maxRuntimeS: opts.maxMinutes * 60, log },
+      async ({ instance, target, startedAtMs }) => {
+        ({ report } = await deps.compareBuilds({
+          device: instance,
+          target,
+          base: opts.base,
+          head: opts.head,
+          flow: opts.flow,
+          outDir: opts.out,
+          repeats: opts.repeats,
+          thresholdPct: opts.threshold,
+          profileSeconds: opts.profileSeconds,
+          rceStartedAtMs: startedAtMs,
+          // Stop with what was measured, 2 min before the Run's cap.
+          deadlineMs: startedAtMs + (opts.maxMinutes * 60 - 120) * 1000,
+          onRepeat: (r) => appendFileSync(path.join(opts.out, 'repeats.jsonl'), `${JSON.stringify(r)}\n`),
+          log: (event, data) => log(`${event} ${JSON.stringify(data)}`),
+        }));
+        const md = reportMarkdown(report);
+        writeFileSync(path.join(opts.out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
+        writeFileSync(path.join(opts.out, 'report.md'), md);
+        if (env.GITHUB_STEP_SUMMARY) {
+          try {
+            appendFileSync(env.GITHUB_STEP_SUMMARY, `## roku-perf-runner\n\n${md}`);
+          } catch (e) {
+            log(`could not write the job summary: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        log(md);
+        return true;
+      },
+    );
+  } catch (e) {
+    // Before or around the Run (the output folder, the device or Snapshot lookup): nothing was compared.
+    log(`error: ${e instanceof Error ? e.message : String(e)}`);
+    return 2;
+  }
+  const { passed, stopped } = result;
   if (!stopped || !passed || !report) return 2;
   return report.ok ? 0 : 1;
 }

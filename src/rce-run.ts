@@ -83,6 +83,8 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   let starting: Promise<unknown> | undefined;
   // The stop a signal or error handler began, so the main path can wait for its real outcome.
   let handlerStop: Promise<boolean> | undefined;
+  // A stray error (uncaught or unhandled) fails the result even if the body passed.
+  let errored = false;
   const listeners: [string, (...args: unknown[]) => void][] = [];
   // A cancelled CI job gets SIGINT, then SIGTERM about 7.5 s later; the handler fits in that gap.
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
@@ -103,6 +105,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   for (const event of ['uncaughtException', 'unhandledRejection']) {
     listeners.push([event, async (e: unknown) => {
       log(`${event}: ${message(e)}`);
+      errored = true;
       if (stopping) {
         // A stop is already under way: let it finish, but the job must still fail.
         proc.exitCode = 1;
@@ -146,5 +149,5 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
     }
     for (const [event, fn] of listeners) proc.off(event, fn);
   }
-  return { passed, stopped };
+  return { passed: passed && !errored, stopped };
 }

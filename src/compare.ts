@@ -98,7 +98,7 @@ type CentralEntry = { crc: number; name: string };
 
 /** A file name for an error message: quoted, cut to 64 characters, control characters escaped. */
 const showName = (n: string) =>
-  JSON.stringify(n.slice(0, 64)).replace(/[\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  JSON.stringify(n.slice(0, 64)).replace(/[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * From the zip's central directory: each entry's CRC-32 and its real name (its own bytes as UTF-8),

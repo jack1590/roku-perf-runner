@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { main, type CliDeps } from '../src/cli.js';
@@ -90,4 +91,44 @@ test('cli: --help prints the usage and exits 0', async () => {
   const s = setup();
   assert.equal(await main(['--help'], s.env, s.deps), 0);
   assert.ok(s.lines.some((l) => /roku-perf-runner compare --base/.test(l)));
+});
+
+test('cli: a failure before the Run, or an --out that is a file, exits 2', async () => {
+  const s = setup();
+  const deps = { ...s.deps, runOnRce: async () => { throw new Error('Snapshot snap of perf is missing or not ready.'); } };
+  assert.equal(await main(s.args(), s.env, deps), 2);
+  const f = setup();
+  writeFileSync(path.join(f.dir, 'out'), 'a file');
+  assert.equal(await main(f.args(), f.env, f.deps), 2);
+});
+
+test('cli: old files in --out are removed first; the job summary is written, and a summary that fails is only logged', async () => {
+  const s = setup({ stopped: true });
+  const out = path.join(s.dir, 'out');
+  mkdirSync(out);
+  writeFileSync(path.join(out, 'repeats.jsonl'), '{"old":1}\n');
+  writeFileSync(path.join(out, 'report.md'), 'old');
+  s.env.GITHUB_STEP_SUMMARY = path.join(s.dir, 'summary.md');
+  assert.equal(await main(s.args(), s.env, s.deps), 0);
+  assert.equal(readFileSync(path.join(out, 'repeats.jsonl'), 'utf8').trim().split('\n').length, 1);
+  assert.match(readFileSync(path.join(s.dir, 'summary.md'), 'utf8'), /roku-perf-runner/);
+  const t = setup();
+  t.env.GITHUB_STEP_SUMMARY = t.dir; // a folder: the write fails
+  assert.equal(await main(t.args(), t.env, t.deps), 0);
+  assert.ok(t.lines.some((l) => /could not write the job summary/.test(l)));
+});
+
+test('cli: a blank --threshold is refused', async () => {
+  for (const v of ['', ' ']) {
+    const s = setup();
+    assert.equal(await main(s.args('--threshold', v), s.env, s.deps), 2);
+  }
+});
+
+test('bin: exits 2 on bad arguments and on a missing environment', () => {
+  const bin = new URL('../src/bin.js', import.meta.url).pathname;
+  const env = { PATH: process.env.PATH ?? '' };
+  assert.equal(spawnSync(process.execPath, [bin, 'compare'], { env }).status, 2);
+  assert.equal(spawnSync(process.execPath, [bin, 'compare', '--base', 'a', '--head', 'b', '--flow', 'c'], { env }).status, 2);
+  assert.equal(spawnSync(process.execPath, [bin, '--help'], { env }).status, 0);
 });

@@ -70,6 +70,8 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
     now: () => t,
     capture: {
       bsprof: async (o) => {
+        // Ends after the one-press flow on a real clock too, so a profile is never cut short by chance.
+        await new Promise((r) => setTimeout(r, 30));
         copyFileSync(BSPROF, o.out);
         return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
       },
@@ -337,7 +339,7 @@ test('compareBuilds retries a profile cut short once, and not past the deadline'
 
   const tight = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
   tight.opts.device = fakeDevice(1_000_000).device;
-  tight.opts.deadlineMs = Date.now() + 250; // room for the first try, not for a second
+  tight.opts.deadlineMs = Date.now() + 1500; // room for the first try, not for a second
   await assert.rejects(compareBuilds(tight.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
 });
 

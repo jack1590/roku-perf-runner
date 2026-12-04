@@ -138,3 +138,42 @@ test('runOnRce refuses missing settings and a snapshot that is not ready, before
   await assert.rejects(runOnRce(opts, async () => true), /missing or not ready/);
   assert.deepEqual(calls, []);
 });
+
+test('runOnRce fails the result on a stray error during the final stop, even when the body passed', async () => {
+  const { calls, client } = fakeClient();
+  const { opts, proc } = options({ client: client as never });
+  const stop = client.stopStartedRuns;
+  client.stopStartedRuns = async () => {
+    proc.emit('unhandledRejection', new Error('stray during stop'));
+    return stop();
+  };
+  const r = await runOnRce(opts, async () => true);
+  assert.equal(r.passed, false);
+  assert.equal(r.stopped, true);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+});
+
+test('runOnRce reports stopped: false when a handler stop fails, and SIGINT exits 130', async () => {
+  const { client } = fakeClient({ stopFails: 10 });
+  const { opts, proc, lines } = options({ client: client as never });
+  const r = await runOnRce(opts, async () => {
+    proc.emit('SIGINT');
+    await sleep(20);
+    return true;
+  });
+  assert.equal(r.stopped, false);
+  assert.deepEqual(proc.exits, [130]);
+  assert.ok(lines.some((l) => /may still be billing/.test(l)));
+});
+
+test('runOnRce on a signal while the start is in flight waits for it, then stops', async () => {
+  const { calls, client } = fakeClient({ startMs: 50 });
+  const { opts, proc } = options({ client: client as never });
+  const run = runOnRce(opts, async () => true);
+  await sleep(5);
+  proc.emit('SIGTERM');
+  await run;
+  await sleep(20);
+  assert.deepEqual(calls.slice(0, 3), ['start', 'started', 'stop']);
+  assert.deepEqual(proc.exits, [143]);
+});
