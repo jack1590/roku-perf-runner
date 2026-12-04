@@ -15,7 +15,7 @@ Roadmap: M1 step 1c-ii and its Done when. Follows 1c-i (#3) and the PO's conditi
 - **Scene up:** ECP `query/sgnodes/roots` reports a `node-count` above 0. Timeout 90 s by default.
 - The report gets `expected` = every `bsprof_*` metric, so a broken profile fails closed; every Resource Monitor panel is counted, so every `rrm_*` metric is owed.
 - `rceStartedAtMs`, when given, turns into `rceMinutes` in the report.
-- Capture files go to `outDir/<build>-<repeat>.bsprof` and `.rrm.json`. `onRepeat` hands each over as it ends; `deadlineMs` throws `out_of_time` before a build and repeat that would overrun it. A session that did not flush counts no panel.
+- Capture files go to `outDir/<build>-<repeat>.bsprof` and `.rrm.json`. `onRepeat` hands each over as it ends; `deadlineMs` throws `out_of_time` before a build and repeat that would overrun it, judged by the longest one so far. A session that did not flush counts no panel.
 
 ## Dependencies
 

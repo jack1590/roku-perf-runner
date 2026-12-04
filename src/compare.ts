@@ -43,7 +43,7 @@ export interface CompareBuildsOptions {
   sceneTimeoutMs?: number;
   /**
    * Epoch ms to finish by, such as the Run's cap less a margin. Before each build and repeat, the
-   * comparison throws `out_of_time` if the last one's duration would overrun it.
+   * comparison throws `out_of_time` if the longest one so far would overrun it.
    */
   deadlineMs?: number;
   /** Called with each build and repeat as it completes, so a later failure keeps what was measured. */
@@ -171,14 +171,14 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   };
 
   const records: RepeatRecord[] = [];
-  let lastMs = 0;
+  let longestMs = 0;
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
     for (const build of order) {
       const name = `${build}-${i + 1}`;
       const began = now();
-      if (o.deadlineMs !== undefined && began + lastMs > o.deadlineMs) {
-        throw new RunnerError('out_of_time', `${name} would end after the deadline (the last build and repeat took ${Math.round(lastMs / 1000)} s)`);
+      if (o.deadlineMs !== undefined && began + longestMs > o.deadlineMs) {
+        throw new RunnerError('out_of_time', `${name} would end after the deadline (the longest build and repeat so far took ${Math.round(longestMs / 1000)} s)`);
       }
       // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
       await o.device.install(variants[build].profile, `${name}-profile.zip`);
@@ -231,8 +231,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       const record: RepeatRecord = { build, repeat: i + 1, bsprofPath, rrmPath: s.path, rrmFlushed: s.flushed, window, metrics, panelCounts };
       records.push(record);
       o.onRepeat?.(record);
-      lastMs = now() - began;
-      log('repeat', { build, repeat: i + 1, flushed: s.flushed, seconds: Math.round(lastMs / 1000), panelCounts });
+      longestMs = Math.max(longestMs, now() - began);
+      log('repeat', { build, repeat: i + 1, flushed: s.flushed, seconds: Math.round((now() - began) / 1000), panelCounts });
     }
   }
 
