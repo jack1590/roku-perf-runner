@@ -3,7 +3,7 @@ import zlib from 'node:zlib';
 import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
 import { sceneRootCount } from './ecp.js';
-import { RunnerError } from './errors.js';
+import { escapeText, RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, checkReportOnly, type Report } from './report.js';
@@ -96,6 +96,9 @@ export interface ZipLimits {
 
 type CentralEntry = { crc: number; name: string };
 
+/** A file name for an error message: quoted, cut to 64 characters, control characters escaped. */
+const showName = (n: string) => `"${escapeText(n.slice(0, 64))}"`;
+
 /**
  * From the zip's central directory: each entry's CRC-32 and its real name (its own bytes as UTF-8),
  * keyed by the name fflate gives it. `undefined` if the directory can't be read. Throws `bad_input`
@@ -133,9 +136,9 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
     try {
       name = UTF8.decode(raw);
     } catch {
-      throw new RunnerError('bad_input', `the channel entry name ${JSON.stringify(key.slice(0, 64))} is not UTF-8`);
+      throw new RunnerError('bad_input', `the channel entry name ${showName(key)} is not UTF-8`);
     }
-    if (byKey.has(key)) throw new RunnerError('bad_input', `the channel has two entries named ${JSON.stringify(name.slice(0, 64))}`);
+    if (byKey.has(key)) throw new RunnerError('bad_input', `the channel has two entries named ${showName(name)}`);
     byKey.set(key, { crc: zip.readUInt32LE(at + 16), name });
     at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
@@ -172,7 +175,7 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
   const central = centralEntries(zip);
   if (!central) throw new RunnerError('bad_input', 'the channel is not a zip');
   for (const [name, data] of Object.entries(files)) {
-    if (central.get(name)?.crc !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${JSON.stringify(name.slice(0, 64))} does not match its header`);
+    if (central.get(name)?.crc !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${showName(name)} does not match its header`);
   }
   // Every entry must come out of fflate under its own key (it merges equal keys and drops `__proto__`).
   if (Object.keys(files).length !== central.size) throw new RunnerError('bad_input', 'the channel has entries with clashing names');
@@ -180,7 +183,7 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
   const named: Record<string, Uint8Array> = {};
   for (const [key, data] of Object.entries(files)) {
     const real = (central.get(key) as CentralEntry).name; // every key was checked just above
-    if (Object.hasOwn(named, real)) throw new RunnerError('bad_input', `the channel has two entries named ${JSON.stringify(real.slice(0, 64))}`);
+    if (Object.hasOwn(named, real)) throw new RunnerError('bad_input', `the channel has two entries named ${showName(real)}`);
     named[real] = data;
   }
   files = named;

@@ -44,12 +44,15 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "roku-rce": "^1.0.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "bsprof-cli": "^1.0.0",
     "fflate": "^0.8.3",
-    "roku-perf": "^0.3.1"
+    "roku-perf": "^0.3.1",
+    "roku-rce": "^1.0.0"
+  },
+  "bin": {
+    "roku-perf-runner": "dist/bin.js"
   }
 }

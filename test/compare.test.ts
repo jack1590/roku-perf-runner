@@ -70,6 +70,8 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
     now: () => t,
     capture: {
       bsprof: async (o) => {
+        // Ends after the one-press flow on a real clock too, so a profile is never cut short by chance.
+        await new Promise((r) => setTimeout(r, 30));
         copyFileSync(BSPROF, o.out);
         return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
       },
@@ -276,10 +278,11 @@ test('compareBuilds stops before a build and repeat that the longest one so far 
   const { opts, calls } = options({ now: Date.now, onRepeat: (r) => seen.push(`${r.build}${r.repeat}`) });
   const rrm = opts.capture!.rrm!;
   opts.capture!.rrm = async (o) => {
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 1200));
     return rrm(o);
   };
-  opts.deadlineMs = Date.now() + 250; // the first starts in time; it takes over 300 ms, so the second can't fit
+  // The first starts in time even on a slow machine; it takes over 1.2 s, so the second can't fit.
+  opts.deadlineMs = Date.now() + 1000;
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
   assert.deepEqual(seen, ['base1']);
   assert.equal(calls.filter((c) => c.startsWith('install')).length, 2);
@@ -336,7 +339,7 @@ test('compareBuilds retries a profile cut short once, and not past the deadline'
 
   const tight = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
   tight.opts.device = fakeDevice(1_000_000).device;
-  tight.opts.deadlineMs = Date.now() + 250; // room for the first try, not for a second
+  tight.opts.deadlineMs = Date.now() + 1500; // room for the first try, not for a second
   await assert.rejects(compareBuilds(tight.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
 });
 
@@ -490,7 +493,7 @@ test('channelVariants refuses an entry name that is neither flagged UTF-8 nor va
     bad.writeUInt16LE(bad.readUInt16LE(flagAt) & ~0x800, flagAt); // no UTF-8 flag
     Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x70, 0x6e, 0x67, 0x20]).subarray(0, name.length).copy(name); // "caf\x82.png " cut to length
   }
-  assert.throws(() => channelVariants(bad), (e) => e instanceof RunnerError && /not UTF-8/.test(e.message));
+  assert.throws(() => channelVariants(bad), (e) => e instanceof RunnerError && /not UTF-8/.test(e.message) && e.message.includes('caf\\u0082.png'));
 });
 
 /** A stored zip built by hand: entries of [raw name bytes, data, UTF-8 flag]. */
