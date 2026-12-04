@@ -456,3 +456,10 @@ test('channelVariants accepts zips from the zip CLI with non-ASCII names, zip64 
     assert.doesNotThrow(() => channelVariants(readFileSync(out)), flags.join(' '));
   }
 });
+
+test('channelVariants strips a bsprof_ line right behind a UTF-8 BOM and keeps the BOM', () => {
+  const v = channelVariants(Buffer.from(zipSync({ manifest: new Uint8Array(Buffer.from('\ufeffbsprof_enable=0\ntitle=x\n', 'utf8')) })));
+  const plain = Buffer.from(unzipSync(new Uint8Array(v.plain)).manifest);
+  assert.equal(plain.toString('utf8'), '\ufefftitle=x\n');
+  assert.equal(strFromU8(unzipSync(new Uint8Array(v.profile)).manifest).match(/bsprof_enable=/g)?.length, 1);
+});

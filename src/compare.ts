@@ -156,9 +156,12 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
   }
   if (!Object.hasOwn(files, 'manifest')) throw new RunnerError('bad_input', 'the channel zip has no manifest at its root');
   // latin1 maps each byte to one character and back, so bytes that are not UTF-8 survive the edit.
-  const manifest = Buffer.from(files.manifest).toString('latin1');
+  // A UTF-8 BOM reads as three latin1 characters, not whitespace: set it aside so the first line matches.
+  const text = Buffer.from(files.manifest).toString('latin1');
+  const bom = text.startsWith('\xef\xbb\xbf') ? '\xef\xbb\xbf' : '';
+  const manifest = text.slice(bom.length);
   const plain = manifest.split(/\r?\n/).filter((l) => !/^\s*bsprof_/.test(l)).join('\n');
-  const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: new Uint8Array(Buffer.from(m, 'latin1')) }));
+  const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: new Uint8Array(Buffer.from(bom + m, 'latin1')) }));
   return { profile: rezip(withBsprof(manifest)), plain: rezip(plain) };
 }
 

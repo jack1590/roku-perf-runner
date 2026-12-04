@@ -12,7 +12,7 @@ Status: 0.1.x (M0), M1 in progress. Flows, metrics, the report and `compareBuild
 npm install roku-perf-runner roku-rce
 ```
 
-Node 22 or later. The example below drives an RCE Cloud Device with [roku-rce](https://www.npmjs.com/package/roku-rce); any object with `keypress` and `ecp` works as the device.
+Node.js 22.2 or later. The example below drives an RCE Cloud Device with [roku-rce](https://www.npmjs.com/package/roku-rce); any object with `keypress` and `ecp` works as the device.
 
 ## Flows
 
