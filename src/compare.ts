@@ -158,6 +158,12 @@ const FLUSH_WAIT_S = 75;
 /** `compareBuilds`' defaults for `profileSeconds` and `rrmSeconds`, shared with `typicalTryMs`. */
 const DEFAULT_PROFILE_S = 30;
 const DEFAULT_RRM_S = 20;
+const DEFAULT_SCENE_MS = 90_000;
+
+/** Time to allow for the warm-up when sizing a Run: one stalled launch (`sceneTimeoutMs`) and a relaunch. */
+export function warmUpAllowanceMs(sceneTimeoutMs = DEFAULT_SCENE_MS): number {
+  return sceneTimeoutMs + 60_000;
+}
 
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
@@ -248,7 +254,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const channelId = o.channelId ?? 'dev';
   const profileSeconds = o.profileSeconds ?? DEFAULT_PROFILE_S;
   const rrmSeconds = o.rrmSeconds ?? DEFAULT_RRM_S;
-  const sceneTimeoutMs = o.sceneTimeoutMs ?? 90_000;
+  const sceneTimeoutMs = o.sceneTimeoutMs ?? DEFAULT_SCENE_MS;
   const warmUpMs = o.warmUpMs ?? 240_000;
   const thresholdPct = o.thresholdPct ?? 5;
   if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');

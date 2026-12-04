@@ -594,6 +594,8 @@ test('typicalTryMs: about 3 minutes with the defaults', async () => {
   const { typicalTryMs } = await import('../src/compare.js');
   assert.equal(typicalTryMs(), 170_000);
   assert.equal(typicalTryMs(40, 20), 180_000);
+  const { warmUpAllowanceMs } = await import('../src/compare.js');
+  assert.equal(warmUpAllowanceMs(), 150_000);
 });
 
 test('compareBuilds checks the deadline before the warm-up too', async () => {
