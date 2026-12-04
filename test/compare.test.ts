@@ -570,7 +570,7 @@ test('compareBuilds warms the device up once, without the profiler, before the f
 });
 
 test('compareBuilds: a warm-up that never shows a scene throws scene_timeout with what ECP last said', async () => {
-  const { opts } = options({ repeats: 1, warmUpMs: 200, now: Date.now });
+  const { opts } = options({ repeats: 1, warmUpMs: 700, sceneTimeoutMs: 300, now: Date.now });
   opts.device = fakeDevice(1_000_000).device;
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last: 0 root nodes, active app: dev/.test(e.message));
 });
@@ -608,4 +608,26 @@ test('compareBuilds cuts a warm-up that would run past the deadline, with out_of
   opts.device = fakeDevice(1_000_000).device; // never a scene
   opts.deadlineMs = Date.now() + 170_000 + 1500; // room for about 1.5 s of warm-up
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /cut at/.test(e.message));
+});
+
+test('compareBuilds warm-up: a launch that stalls is left with Home, and the next launch shows the scene', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300, now: Date.now });
+  let launches = 0;
+  const dev = fakeDevice(0).device;
+  const keys: string[] = [];
+  opts.device = {
+    ...dev,
+    keypress: async (k: string) => void keys.push(k),
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches >= 2 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+  assert.equal(events.filter(([e]) => e === 'warm-up retry').length, 1);
+  assert.equal(keys[0], 'Home');
 });

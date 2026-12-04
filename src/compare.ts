@@ -381,20 +381,33 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   if (warmUpMs > 0) {
     if (leavesTooLittle()) throw new RunnerError('out_of_time', 'a build and repeat no longer fits before the deadline');
     await install(variants.base.plain, 'warm-up.zip');
-    await run(launch);
-    // Never wait past the point where a build and repeat would no longer fit.
-    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - typicalTryMs(profileSeconds, rrmSeconds);
-    const waitMs = Math.max(1, Math.min(warmUpMs, roomMs));
-    let tookMs: number;
-    try {
-      tookMs = await waitForScene(waitMs);
-    } catch (e) {
-      if (waitMs < warmUpMs && e instanceof RunnerError && e.code === 'scene_timeout') {
-        throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(waitMs / 1000)} s by the deadline (${e.message})`);
+    // A stalled launch has never shown its scene by waiting longer; only a fresh launch has (live run
+    // 47385734270). So: launch, wait up to sceneTimeoutMs, and if no scene, Home and launch again,
+    // within warmUpMs, and never past the point where a build and repeat would no longer fit.
+    const started = now();
+    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - started - typicalTryMs(profileSeconds, rrmSeconds);
+    const budgetMs = Math.max(1, Math.min(warmUpMs, roomMs));
+    let launches = 0;
+    for (;;) {
+      launches++;
+      await run(launch);
+      const leftMs = budgetMs - (now() - started);
+      try {
+        await waitForScene(Math.max(1, Math.min(sceneTimeoutMs, leftMs)));
+        break;
+      } catch (e) {
+        if (!(e instanceof RunnerError && e.code === 'scene_timeout')) throw e;
+        if (now() - started >= budgetMs) {
+          if (budgetMs < warmUpMs) {
+            throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(budgetMs / 1000)} s by the deadline after ${launches} launches (${e.message})`);
+          }
+          throw new RunnerError('scene_timeout', `the warm-up showed no scene in ${Math.round(warmUpMs / 1000)} s and ${launches} launches (${e.message})`);
+        }
+        log('warm-up retry', { launches, reason: e.message });
+        await o.device.keypress('Home').catch(() => {});
       }
-      throw e;
     }
-    log('warm-up', { seconds: Math.round(tookMs / 1000) });
+    log('warm-up', { seconds: Math.round((now() - started) / 1000), launches });
   }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
