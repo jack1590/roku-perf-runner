@@ -36,7 +36,13 @@ const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const MAX_SAMPLES = 86_400;
 
 type Sample = Record<string, unknown>;
-type Stat = 'median' | 'peak' | 'sum';
+// A still screen renders 0 frames, which says nothing about how smooth rendering is: take the median
+// of the samples that rendered. A session that never rendered gives 0, so compare() reports it as worse.
+const renderMedian = (xs: number[]): number => {
+  const rendered = xs.filter((x) => x > 0);
+  return rendered.length ? median(rendered) : 0;
+};
+type Stat = 'median' | 'renderMedian' | 'peak' | 'sum';
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const groupSum = (s: Sample, field: string): number | undefined => {
   if (!Array.isArray(s.groups)) return NaN;
@@ -58,8 +64,7 @@ const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown
   ['rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
   ['rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
   ['rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
-  // A still screen renders 0 frames; those samples say nothing about how smooth rendering is.
-  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => (s.fps === 0 ? null : s.fps), ['median']],
+  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['renderMedian']],
   ['rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
   ['rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['sum']],
   ['rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['sum']],
@@ -71,7 +76,7 @@ const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown
  * Median, peak or total per panel of a Roku Resource Monitor session file. Samples with no value
  * (the panel reports `null` while idle) are left out. A series that is missing, not an array, too
  * long, or holds a sample with a value that is not a number is skipped, so `compare()` lists its
- * metrics as missing. Frame rate counts only samples that rendered frames. Medians and totals cover
+ * metrics as missing. Frame rate counts only samples that rendered frames (0 if none did). Medians and totals cover
  * the whole file (about 60 s: headless Resource Monitor saves on a 60 s timer).
  */
 export function rrmMetrics(buf: Buffer): Metrics {
@@ -100,6 +105,7 @@ export function rrmMetrics(buf: Buffer): Metrics {
     for (const stat of stats) {
       const [key, v] =
         stat === 'median' ? [`${name}_median`, median(values)]
+        : stat === 'renderMedian' ? [`${name}_median`, renderMedian(values)]
         : stat === 'peak' ? [`${name}_peak`, values.reduce((a, b) => Math.max(a, b))]
         : [name, values.reduce((a, b) => a + b, 0)];
       // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.

@@ -127,6 +127,10 @@ test('two rrmMetrics results go through compare, with HIGHER_IS_BETTER for frame
   assert.ok(compare(samples, samples, { thresholdPct: 5, higherIsBetter: HIGHER_IS_BETTER }).rows.every((r) => r.verdict === 'same'));
 });
 
+test('rrmMetrics: a session that never rendered a frame gives a frame rate of 0, not nothing', () => {
+  assert.deepEqual(rrmMetrics(session({ graphics_rendering_frame_rate: [{ fps: null }, { fps: 0 }, { fps: 0 }] })), { rrm_fps_median: 0 });
+});
+
 test('rrmMetrics drops a total or median that overflows to Infinity', () => {
   const m = rrmMetrics(session({ sgrendezvous: [{ count: 1e308, total_time: 1 }, { count: 1e308, total_time: 2 }], channel_cpu_usage: [{ total: 1e308 }, { total: 1e308 }] }));
   assert.deepEqual(m, { rrm_rendezvous_time: 3, rrm_cpu_pct_peak: 1e308 });

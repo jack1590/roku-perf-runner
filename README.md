@@ -79,7 +79,7 @@ Reads the session file from roku-perf's `captureResourceMonitor`. Each panel giv
 | `rrm_rendezvous_count`, `rrm_rendezvous_time` | sgrendezvous, total | count, as reported |
 | `rrm_bs_objects_peak`, `rrm_bs_objects_bytes_peak` | object_byte_count, all groups | objects, bytes |
 
-Samples with no value are left out, and so are frame-rate samples of 0 (a still screen renders no frames). A panel that is missing, or holds a sample or value of the wrong type, gives no metrics, so `compare` lists them as `missing`. Pass `HIGHER_IS_BETTER` to `compare` as `higherIsBetter`.
+Samples with no value are left out, and so are frame-rate samples of 0 (a still screen renders no frames). A session that never rendered a frame gives `rrm_fps_median: 0`. A panel that is missing, or holds a sample or value of the wrong type, gives no metrics, so `compare` lists them as `missing`. Pass `HIGHER_IS_BETTER` to `compare` as `higherIsBetter`.
 
 On Linux, headless Resource Monitor saves its file on a 60 s timer, so a session holds about 60 s of samples whatever `seconds` asks for. Medians and totals cover that whole file. In one run on a Cloud Device, the node, object, texture and rendezvous panels first reported about 50 s into the session, while memory and CPU reported from the start: run a flow long enough, and compare peaks for those panels. A metric that is 0 in the base build (often rendezvous) gives `deltaPct` ±`Infinity` against any other head value.
 
