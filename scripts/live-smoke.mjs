@@ -8,7 +8,7 @@
 // The Snapshot needs Network access = Permissive (ECP answers 403 in Limited mode) and dev mode on.
 // Optional: OUT (default out).
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { RceClient } from 'roku-rce';
@@ -152,5 +152,14 @@ try {
     if (!(await stopOwnRuns(30_000, 3))) failed = true;
   }
   console.log('done');
+}
+// `out/` becomes a CI artifact: a capture file must never carry the token (Resource Monitor gets it).
+for (const f of existsSync(out) ? readdirSync(out) : []) {
+  const file = path.join(out, f);
+  if (readFileSync(file).includes(token)) {
+    rmSync(file);
+    console.error(`::error::${file} held the RCE token; deleted before upload.`);
+    failed = true;
+  }
 }
 if (failed) process.exitCode = 1;
