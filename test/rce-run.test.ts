@@ -264,11 +264,11 @@ test('runOnRce exits with the signal code when a cancel lands during an error ha
 
 test('runOnRce quotes the device name in its warnings', async () => {
   const { client } = fakeClient({ stopFails: 5 });
-  client.findDevice = async () => ({ id: 7, name: 'perf\n::warning::injected' });
+  client.findDevice = async () => ({ id: 7, name: 'perf\n::warning::injected\u202e' });
   const { opts, lines } = options({ client: client as never });
   await runOnRce(opts, async () => true);
   assert.ok(lines.every((l) => !l.includes('\n::warning::')));
-  assert.ok(lines.some((l) => l.includes('"perf\\n::warning::injected"')));
+  assert.ok(lines.some((l) => l.includes('"perf\\n::warning::injected\\u202e"')));
 });
 
 test('runOnRce logs error messages on one line, so they cannot start a workflow command', async () => {

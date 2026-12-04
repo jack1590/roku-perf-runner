@@ -1,5 +1,5 @@
 import { RceClient, type RceInstance } from 'roku-rce';
-import { errorText } from './errors.js';
+import { errorText, escapeText } from './errors.js';
 
 /** The part of a roku-rce `RceClient` a Run needs. */
 export type RceRunClient = Pick<RceClient, 'findDevice' | 'listSnapshots' | 'start' | 'waitUntilReady' | 'instance' | 'stopStartedRuns' | 'waitUntilShutdown'>;
@@ -60,7 +60,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   const rce: RceRunClient = o.client ?? new RceClient({ token: o.token, devPassword: o.devPassword });
   const device = await rce.findDevice(o.device);
   const snapshot = (await rce.listSnapshots(device.id)).find((s) => s.name === o.snapshot);
-  if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of ${JSON.stringify(String(device.name))} is missing or not ready.`);
+  if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of "${escapeText(String(device.name))}" is missing or not ready.`);
 
   /** Stops the Runs this client started, retrying; false if one may still be billing. A Run someone else started is never touched. */
   const stopOwnRuns = async (timeoutMs: number, attempts: number) => {
@@ -80,7 +80,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       }
       if (attempt < attempts) await sleep(retryMs);
     }
-    log(`::error::A Run may still be billing on Cloud Device ${device.id} (${JSON.stringify(String(device.name))}): stop it in the RCE portal.`);
+    log(`::error::A Run may still be billing on Cloud Device ${device.id} ("${escapeText(String(device.name))}"): stop it in the RCE portal.`);
     return false;
   };
 
@@ -115,7 +115,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
         const ok = await stopOwnRuns(3000, 1);
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
-        log(`::error::A start on Cloud Device ${device.id} (${JSON.stringify(String(device.name))}) had not answered: its Run may still be billing. Check the RCE portal.`);
+        log(`::error::A start on Cloud Device ${device.id} ("${escapeText(String(device.name))}") had not answered: its Run may still be billing. Check the RCE portal.`);
         return false;
       })();
       await handlerStop;
