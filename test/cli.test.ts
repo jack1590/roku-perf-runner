@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { main, type CliDeps } from '../src/cli.js';
 import { buildReport } from '../src/report.js';
 import { RunnerError } from '../src/errors.js';
@@ -75,7 +76,7 @@ test('cli: bad arguments exit 2 before any Run', async () => {
     [['compare', '--bogus']],
   ];
   const s = setup();
-  cases.push([s.args('--repeats', 'two')], [s.args('--max-minutes', '0')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
+  cases.push([s.args('--repeats', 'two')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
   for (const [argv, env] of cases) {
     let ran = false;
     const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
@@ -126,7 +127,7 @@ test('cli: a blank --threshold is refused', async () => {
 });
 
 test('bin: exits 2 on bad arguments and on a missing environment', () => {
-  const bin = new URL('../src/bin.js', import.meta.url).pathname;
+  const bin = fileURLToPath(new URL('../src/bin.js', import.meta.url));
   const env = { PATH: process.env.PATH ?? '' };
   assert.equal(spawnSync(process.execPath, [bin, 'compare'], { env }).status, 2);
   assert.equal(spawnSync(process.execPath, [bin, 'compare', '--base', 'a', '--head', 'b', '--flow', 'c'], { env }).status, 2);

@@ -77,7 +77,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
       repeats: whole(values.repeats, 'repeats', 3, 1, 10),
       threshold,
       profileSeconds: whole(values['profile-seconds'], 'profile-seconds', 30, 1, 600),
-      maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 3, 120),
+      // 10: one repeat of both builds (about 4 min), the boot, and the 2 min margin before the cap.
+      maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
   } catch (e) {
     log(`error: ${e instanceof Error ? e.message : String(e)}\n\n${USAGE}`);

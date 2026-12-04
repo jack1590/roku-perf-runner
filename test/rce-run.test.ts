@@ -177,3 +177,15 @@ test('runOnRce on a signal while the start is in flight waits for it, then stops
   assert.deepEqual(calls.slice(0, 3), ['start', 'started', 'stop']);
   assert.deepEqual(proc.exits, [143]);
 });
+
+test('runOnRce stops the Run without running the body when the device has no instance URL', async () => {
+  const { calls, client } = fakeClient();
+  client.waitUntilReady = async () => ({ running_device: {} }) as never;
+  const { opts, lines } = options({ client: client as never });
+  let ran = false;
+  const r = await runOnRce(opts, async () => (ran = true));
+  assert.equal(ran, false);
+  assert.deepEqual(r, { passed: false, stopped: true });
+  assert.ok(calls.includes('stop'));
+  assert.ok(lines.some((l) => /instance_api_url/.test(l)));
+});

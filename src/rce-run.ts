@@ -135,7 +135,10 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
     await starting;
     const ready = await rce.waitUntilReady(device.id);
     const instance = rce.instance(ready);
-    const target = { instanceUrl: ready.running_device?.instance_api_url as string, token: o.token };
+    const instanceUrl = ready.running_device?.instance_api_url;
+    // Checked before `body` spends billed time on installs that the captures could never reach.
+    if (typeof instanceUrl !== 'string' || !instanceUrl) throw new Error('the ready Cloud Device has no instance_api_url');
+    const target = { instanceUrl, token: o.token };
     passed = await body({ instance, target, startedAtMs });
   } catch (e) {
     log(`error: ${message(e)}`);
