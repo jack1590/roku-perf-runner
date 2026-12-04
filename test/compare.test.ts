@@ -106,7 +106,7 @@ test('compareBuilds: ABBA order, profile then Resource Monitor per build, and an
   assert.deepEqual(repeats.map((r) => `${r.build}${r.repeat}`), ['base1', 'head1', 'head2', 'base2']);
   assert.deepEqual(calls.filter((c) => c.startsWith('install')), Array(4).fill(['install profile', 'install plain']).flat());
   assert.equal(report.ok, true, JSON.stringify(report.missing));
-  assert.ok(report.rows.length >= 19);
+  assert.ok(report.rows.length >= 18 && report.reportOnly.length === 1);
   assert.ok(report.rows.every((r) => r.verdict === 'same'));
   assert.equal(calls.filter((c) => c === 'post launch/dev').length, 8);
 });
@@ -335,4 +335,24 @@ test('compareBuilds does not retry a flow that is longer than the profile', asyn
   opts.capture!.bsprof = (o) => (tries++, real(o));
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'bad_input' && /flow alone/.test(e.message));
   assert.equal(tries, 1);
+});
+
+test('compareBuilds reports texture without a verdict by default; reportOnly {} gates it', async () => {
+  const withTexture = (gate?: Record<string, string>) => {
+    const { opts } = options({ repeats: 1, ...(gate ? { reportOnly: gate } : {}) });
+    const rrm = opts.capture!.rrm!;
+    opts.capture!.rrm = (o) => rrm({ ...o, outFile: o.outFile.replace('head', 'hd') }).then((r) => {
+      const j = JSON.parse(readFileSync(r.path, 'utf8'));
+      if (o.outFile.includes('head')) for (const s of j.session.live.channel_graphics_memory_usage) if (s.texture) s.texture *= 2;
+      writeFileSync(o.outFile, JSON.stringify(j));
+      return { ...r, path: o.outFile };
+    });
+    return compareBuilds(opts);
+  };
+  const def = await withTexture();
+  assert.equal(def.report.ok, true);
+  assert.deepEqual(def.report.reportOnly.map((r) => r.metric), ['rrm_texture_bytes_peak']);
+  const gated = await withTexture({});
+  assert.equal(gated.report.ok, false);
+  assert.equal(gated.report.rows.find((r) => r.metric === 'rrm_texture_bytes_peak')?.verdict, 'worse');
 });

@@ -4,7 +4,7 @@ import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type Rok
 import { sceneRootCount } from './ecp.js';
 import { RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
-import { bsprofMetrics, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
+import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, type Report } from './report.js';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 
@@ -38,6 +38,8 @@ export interface CompareBuildsOptions {
   repeats?: number;
   /** Default 5. */
   thresholdPct?: number;
+  /** Metrics shown without a verdict, with the reason. Default `RCE_REPORT_ONLY`; `{}` gates every metric. */
+  reportOnly?: Readonly<Record<string, string>>;
   /** Default `dev`. */
   channelId?: string;
   /**
@@ -287,6 +289,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     head: side('head'),
     thresholdPct,
     expected: BSPROF_METRICS,
+    reportOnly: o.reportOnly ?? RCE_REPORT_ONLY,
     ...(o.rceStartedAtMs === undefined ? {} : { rceMinutes: Math.round((now() - o.rceStartedAtMs) / 600) / 100 }),
   });
   return { report, repeats: records };

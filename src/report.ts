@@ -16,6 +16,17 @@ export interface ReportInput {
   rceMinutes?: number;
   /** Metrics that must be there: any one absent from a repeat is `missing`, even if both builds lack it. */
   expected?: readonly string[];
+  /** Metrics to show without a verdict, with the reason (one line, up to 200 characters). Still owed: a missing one fails. */
+  reportOnly?: Readonly<Record<string, string>>;
+}
+
+/** A report-only metric: the medians and the change, and why it gets no verdict. */
+export interface ReportOnlyRow {
+  metric: string;
+  base: number;
+  head: number;
+  deltaPct: number;
+  reason: string;
 }
 
 export interface Report {
@@ -23,7 +34,9 @@ export interface Report {
   ok: boolean;
   thresholdPct: number;
   repeats: { base: number; head: number };
+  /** Gated metrics only. */
   rows: Row[];
+  reportOnly: ReportOnlyRow[];
   missing: string[];
   /** In-window sample counts per panel, one per repeat. */
   panels: Record<string, { base: number[]; head: number[] }>;
@@ -66,7 +79,13 @@ export function buildReport(input: ReportInput): Report {
   if (!Array.isArray(expected) || !expected.every((n) => typeof n === 'string' && NAME.test(n))) {
     throw new RunnerError('bad_input', `expected must be a list of plain metric names (${NAME})`);
   }
-  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...expected]);
+  const reportOnly = input.reportOnly ?? {};
+  const REASON = /^[^|\r\n`]{1,200}$/;
+  if (typeof reportOnly !== 'object' || reportOnly === null || Array.isArray(reportOnly) ||
+    !Object.entries(reportOnly).every(([k, v]) => NAME.test(k) && typeof v === 'string' && REASON.test(v))) {
+    throw new RunnerError('bad_input', 'reportOnly maps plain metric names to a one-line reason of 1..200 characters, without | or backticks');
+  }
+  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...expected, ...Object.keys(reportOnly)]);
   const missing = new Set<string>();
   for (const n of names) if (!all.every((r) => Object.hasOwn(r.metrics, n))) missing.add(n);
 
@@ -89,12 +108,17 @@ export function buildReport(input: ReportInput): Report {
     for (const n of names) if (!missing.has(n)) out[n] = rs.map((r) => r.metrics[n]);
     return out;
   };
-  const { rows } = compare(samples(base), samples(head), { thresholdPct: input.thresholdPct, higherIsBetter: HIGHER_IS_BETTER });
+  const compared = compare(samples(base), samples(head), { thresholdPct: input.thresholdPct, higherIsBetter: HIGHER_IS_BETTER }).rows;
+  const rows = compared.filter((r) => !Object.hasOwn(reportOnly, r.metric));
+  const info = compared
+    .filter((r) => Object.hasOwn(reportOnly, r.metric))
+    .map(({ metric, base: b, head: h, deltaPct }) => ({ metric, base: b, head: h, deltaPct, reason: reportOnly[metric] }));
   return {
     ok: rows.length > 0 && missing.size === 0 && rows.every((r) => r.verdict !== 'worse'),
     thresholdPct: input.thresholdPct,
     repeats: { base: base.length, head: head.length },
     rows,
+    reportOnly: info,
     missing: [...missing].sort(),
     panels,
     ...(input.rceMinutes === undefined ? {} : { rceMinutes: input.rceMinutes }),
@@ -119,6 +143,10 @@ export function reportMarkdown(r: Report): string {
     '|---|---|---|---|---|',
     ...rows.map((x) => `| ${x.metric} | ${num(x.base)} | ${num(x.head)} | ${delta(x.deltaPct)} | ${x.verdict} |`),
   ];
+  if (r.reportOnly.length) {
+    out.push('', 'Report only, not gated:', '', '| Metric | Base | Head | Δ % | Why |', '|---|---|---|---|---|');
+    for (const x of r.reportOnly) out.push(`| ${x.metric} | ${num(x.base)} | ${num(x.head)} | ${delta(x.deltaPct)} | ${x.reason} |`);
+  }
   if (r.missing.length) out.push('', `Missing: ${r.missing.map((m) => `\`${m}\``).join(', ')}`);
   const panels = Object.entries(r.panels);
   if (panels.length) {

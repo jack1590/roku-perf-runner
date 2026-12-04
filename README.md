@@ -154,11 +154,13 @@ reportMarkdown(report); // **FAIL**: 1 worse, 0 missing (threshold 5 %, …), th
 
 A metric is compared only if every repeat of both builds has it. A Resource Monitor panel in play (counted, or one of its metrics given) owes all its metrics, and needs samples in the window in every repeat; a repeat with no `panelCounts`, or no count for that panel, counts 0. Anything else is `missing`, even when both builds lack it: a gate can't vouch for a build it could not measure. `ok` is false when any metric is worse or missing, or when nothing was compared. Metric names must match `[A-Za-z0-9_.-]`, up to 64 characters. `RRM_PANEL_METRICS` lists each panel's metrics; panel keys in `panelCounts` must be its keys. Frame rate counts higher as better. The Markdown lists worse rows first, then the missing metrics, the panel counts and the RCE minutes.
 
+`reportOnly` maps metrics to a one-line reason: they are shown in their own table with the change but no verdict, and never fail the report, though a missing one still does. `compareBuilds` passes `RCE_REPORT_ONLY` by default: `rrm_texture_bytes_peak` grows about 2.1 MB with every launch on a Cloud Device, whatever the build (live A/A run 47381168013). Pass `reportOnly: {}` to gate it again, for example on a LAN Roku.
+
 ## Live runs
 
 `npm run live` starts one billed RCE Run (at most 15 min). It sideloads `test/fixtures/channel` with the profiler on, and runs a short flow while capturing a 15 s profile. Then it starts the channel again and captures a Resource Monitor session with every panel (about 60 s, see above). It checks that the session flushed, every panel has samples, and `bsprofMetrics` and `rrmMetrics` give the metrics the fixture channel should.
 
-`npm run live:compare -- aa` (or `ab`) starts one Run capped at 25 min and runs `compareBuilds` with 3 repeats: the fixture against itself (`aa`: every metric must be `same`, and the scene must be up in every repeat), or against a copy that does 100 times the work per key press (`ab`: `bsprof_cpu_us` must be `worse`). It writes `out/report.json` and `out/report.md`.
+`npm run live:compare -- aa` (or `ab`) starts one Run capped at 25 min and runs `compareBuilds` with 3 repeats: the fixture against itself (`aa`: every gated metric must be `same`, and the scene must be up in every repeat), or against a copy that does 100 times the work per key press (`ab`: `bsprof_cpu_us` must be `worse`). It writes `out/report.json` and `out/report.md`.
 
 Both always stop the Run they started (`scripts/rce-run.mjs`). Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). They need `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
 
