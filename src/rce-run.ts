@@ -27,7 +27,7 @@ export interface RunOnRceOptions {
   proc?: RunProcess;
   /** Pause between stop attempts. Default 5000. */
   stopRetryMs?: number;
-  /** How long a signal waits for a start in flight; it must fit before CI's SIGTERM. Default 4000. */
+  /** How long a signal waits for a start in flight. Default 2000: with the stop (2.5 s) and its shutdown wait (2.5 s), it fits CI's ~7.5 s SIGINT-to-SIGTERM gap. */
   startGraceMs?: number;
   /** The exit code after a stray (uncaught or unhandled) error. Default 1; the CLI uses 2 ("could not compare"). */
   errorExitCode?: number;
@@ -104,15 +104,16 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       stopping = true;
       log(`${sig}: stopping the Run`);
       handlerStop = (async () => {
-        // A start still waiting for its answer may not track its Run yet: give it `startGraceMs` (default 4 s) to settle.
+        // A start still waiting for its answer may not track its Run yet: give it `startGraceMs` (default 2 s) to settle.
         let settled = !starting;
         let grace: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           starting?.catch(() => {}).then(() => (settled = true)),
-          new Promise((r) => (grace = setTimeout(r, o.startGraceMs ?? 4000))),
+          new Promise((r) => (grace = setTimeout(r, o.startGraceMs ?? 2000))),
         ]);
         clearTimeout(grace);
-        const ok = await stopOwnRuns(3000, 1, 3000) /* the stop and its shutdown wait fit before CI's SIGTERM */;
+        // 2 s grace + 2.5 s stop + 2.5 s shutdown wait = 7 s, inside CI's ~7.5 s gap before SIGTERM.
+        const ok = await stopOwnRuns(2500, 1, 2500);
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
         log(`::error::A start on Cloud Device ${device.id} ("${escapeText(String(device.name))}") had not answered: its Run may still be billing. Check the RCE portal.`);

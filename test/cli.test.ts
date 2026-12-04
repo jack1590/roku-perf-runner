@@ -166,3 +166,20 @@ test('cli: a path that is not a regular file is refused before any Run', async (
   args[args.indexOf('--flow') + 1] = s.dir; // a folder
   assert.equal(await main(args, s.env, s.deps), 2);
 });
+
+test('cli: removes the secrets from process.env too, so no child process inherits them', async () => {
+  const s = setup();
+  const saved = { t: process.env.RCE_TOKEN, p: process.env.RCE_DEV_PASSWORD };
+  try {
+    process.env.RCE_TOKEN = 'tok-secret';
+    process.env.RCE_DEV_PASSWORD = 'pw-secret';
+    assert.equal(await main(s.args(), s.env, s.deps), 0);
+    assert.equal(process.env.RCE_TOKEN, undefined);
+    assert.equal(process.env.RCE_DEV_PASSWORD, undefined);
+  } finally {
+    for (const [k, v] of [['RCE_TOKEN', saved.t], ['RCE_DEV_PASSWORD', saved.p]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

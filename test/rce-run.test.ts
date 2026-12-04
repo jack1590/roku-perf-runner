@@ -330,7 +330,7 @@ test('runOnRce on a signal bounds the shutdown wait and warns when it runs out',
     await proc.exited;
     return true;
   });
-  assert.deepEqual(shutdownOpts, { timeoutMs: 3000 });
+  assert.deepEqual(shutdownOpts, { timeoutMs: 2500 });
   assert.deepEqual(proc.exits, [143]);
   assert.ok(lines.some((l) => /may still be billing/.test(l)));
 });
