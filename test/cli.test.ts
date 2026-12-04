@@ -80,7 +80,7 @@ test('cli: bad arguments exit 2 before any Run', async () => {
     [['compare', '--bogus']],
   ];
   const s = setup();
-  cases.push([s.args('--repeats', 'two')], [s.args('--repeats', '0x3')], [s.args('--repeats', '1e0')], [s.args('--max-minutes', ' 12 ')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args('--max-minutes', '10', '--profile-seconds', '600')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
+  cases.push([s.args('--repeats', 'two')], [s.args('--repeats', '0x3')], [s.args('--repeats', '1e0')], [s.args('--max-minutes', ' 12 ')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args('--max-minutes', '10')], [s.args('--max-minutes', '12')], [s.args('--max-minutes', '10', '--profile-seconds', '600')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
   for (const [argv, env] of cases) {
     let ran = false;
     const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
@@ -182,4 +182,10 @@ test('cli: removes the secrets from process.env too, so no child process inherit
       else process.env[k] = v;
     }
   }
+});
+
+test('cli: the smallest Run it accepts with the defaults is 13 min', async () => {
+  const s = setup();
+  assert.equal(await main(s.args('--max-minutes', '13'), s.env, s.deps), 0);
+  assert.equal((s.seen.runOpts as { maxRuntimeS: number }).maxRuntimeS, 13 * 60);
 });

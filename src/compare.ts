@@ -2,7 +2,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
-import { sceneRootCount } from './ecp.js';
+import { activeAppId, sceneRootCount } from './ecp.js';
 import { escapeText, RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
@@ -58,8 +58,15 @@ export interface CompareBuildsOptions {
   /** Longest wait for the scene after a launch. Default 90000. */
   sceneTimeoutMs?: number;
   /**
-   * Epoch ms to finish by, such as the Run's cap less a margin. Before each build and repeat, the
-   * comparison throws `out_of_time` if the longest one so far would overrun it.
+   * Before the first measurement, launch the base build without the profiler and wait for its scene
+   * (up to this many ms), so the first measured launch doesn't pay for a device just booted. 0 skips
+   * it. Default 240000.
+   */
+  warmUpMs?: number;
+  /**
+   * Epoch ms to finish by, such as the Run's cap less a margin. `compareBuilds` throws `out_of_time`
+   * when the warm-up would leave less than one repeat of both builds (2 × `typicalTryMs()`), and before each build and repeat that the
+   * longest one so far (or, before a retry, a whole one with stalls) says would overrun it.
    */
   deadlineMs?: number;
   /** Called with each build and repeat as it completes, so a later failure keeps what was measured. */
@@ -145,6 +152,29 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
   return byKey;
 }
 
+/** Most a Resource Monitor session waits for its file after `rrmSeconds` (roku-perf's flush timeout). */
+const FLUSH_WAIT_S = 75;
+
+/** `compareBuilds`' defaults for `profileSeconds` and `rrmSeconds`, shared with `typicalTryMs`. */
+const DEFAULT_PROFILE_S = 30;
+const DEFAULT_RRM_S = 20;
+const DEFAULT_SCENE_MS = 90_000;
+
+/** Time to allow for the warm-up when sizing a Run: one stalled launch (`sceneTimeoutMs`) and a relaunch. */
+export function warmUpAllowanceMs(sceneTimeoutMs = DEFAULT_SCENE_MS): number {
+  return sceneTimeoutMs + 60_000;
+}
+
+/**
+ * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
+ * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
+ * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` keeps twice that (one
+ * repeat of both builds) when it warms up.
+ */
+export function typicalTryMs(profileSeconds = DEFAULT_PROFILE_S, rrmSeconds = DEFAULT_RRM_S): number {
+  return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
+}
+
 /**
  * The two installs of one channel zip: `profile` with roku-perf's profiler keys, `plain` with every
  * `bsprof_*` line removed. `limits` caps the zip, its unzipped size and its entry count; a field left
@@ -222,14 +252,16 @@ const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n 
 export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: Report; repeats: RepeatRecord[] }> {
   const repeats = o.repeats ?? 3;
   const channelId = o.channelId ?? 'dev';
-  const profileSeconds = o.profileSeconds ?? 30;
-  const rrmSeconds = o.rrmSeconds ?? 20;
-  const sceneTimeoutMs = o.sceneTimeoutMs ?? 90_000;
+  const profileSeconds = o.profileSeconds ?? DEFAULT_PROFILE_S;
+  const rrmSeconds = o.rrmSeconds ?? DEFAULT_RRM_S;
+  const sceneTimeoutMs = o.sceneTimeoutMs ?? DEFAULT_SCENE_MS;
+  const warmUpMs = o.warmUpMs ?? 240_000;
   const thresholdPct = o.thresholdPct ?? 5;
   if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');
   if (!APP_ID.test(channelId)) throw new RunnerError('bad_input', 'channelId must be an app id such as dev');
   if (!intIn(profileSeconds, 1, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds and rrmSeconds must be whole seconds 1..600');
   if (!intIn(sceneTimeoutMs, 1, 600_000)) throw new RunnerError('bad_input', 'sceneTimeoutMs must be 1..600000');
+  if (!intIn(warmUpMs, 0, 600_000)) throw new RunnerError('bad_input', 'warmUpMs must be 0..600000');
   if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
@@ -252,19 +284,27 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
-  const waitForScene = async () => {
+  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything.
+  const probe = async (ecpPath: string) => {
+    let timer: NodeJS.Timeout | undefined;
+    const answer = await Promise.race([
+      o.device.ecp(ecpPath).catch(() => ''),
+      new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
+    ]);
+    clearTimeout(timer);
+    return answer;
+  };
+  const waitForScene = async (timeoutMs = sceneTimeoutMs) => {
     const started = Date.now();
+    let last = 'no answer';
     for (;;) {
-      // A device whose ECP call hangs must not stall the wait past its timeout.
-      let timer: NodeJS.Timeout | undefined;
-      const answer = await Promise.race([
-        o.device.ecp('query/sgnodes/roots').catch(() => ''),
-        new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
-      ]);
-      clearTimeout(timer);
-      const roots = sceneRootCount(answer);
+      const roots = sceneRootCount(await probe('query/sgnodes/roots'));
       if (roots !== undefined && roots > 0) return;
-      if (Date.now() - started > sceneTimeoutMs) throw new RunnerError('scene_timeout', `no scene after ${sceneTimeoutMs} ms`);
+      last = roots === undefined ? 'no answer' : `${roots} root nodes`;
+      if (Date.now() - started > timeoutMs) {
+        const app = activeAppId(await probe('query/active-app')) ?? 'none';
+        throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app})`);
+      }
       await sleep(250);
     }
   };
@@ -343,9 +383,56 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const records: RepeatRecord[] = [];
   let longestMs = 0;
   // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): two scene
-  // waits, the profile, the Resource Monitor session with its wait for a flush (up to 75 s after
-  // `rrmSeconds`), and 120 s for two installs, two launches, 503 retries and polling.
-  const fullTryMs = (profileSeconds + rrmSeconds + 75 + 120) * 1000 + 2 * sceneTimeoutMs;
+  // waits, the profile, the Resource Monitor session with its longest flush wait (`FLUSH_WAIT_S`), and
+  // 120 s for two installs, two launches, 503 retries and polling.
+  const fullTryMs = (profileSeconds + rrmSeconds + FLUSH_WAIT_S + 120) * 1000 + 2 * sceneTimeoutMs;
+  // A Cloud Device just booted sometimes runs no BrightScript on its first launches (live runs
+  // 47384032816 and 47409287084): warm it up once, without the profiler, before measuring anything.
+  // Room to keep after the warm-up: one repeat of both builds, so the report can come out at all.
+  const keepMs = 2 * typicalTryMs(profileSeconds, rrmSeconds);
+  const leavesTooLittle = () => o.deadlineMs !== undefined && now() + keepMs > o.deadlineMs;
+  if (warmUpMs > 0) {
+    if (leavesTooLittle()) throw new RunnerError('out_of_time', 'one repeat of both builds no longer fits before the deadline');
+    await install(variants.base.plain, 'warm-up.zip');
+    // A stalled launch has never shown its scene by waiting longer; only a fresh launch has (live run
+    // 47385734270). So: launch, wait up to sceneTimeoutMs, and if no scene, Home and launch again,
+    // within warmUpMs, and never past the point where one repeat of both builds would no longer fit.
+    // Elapsed time on the real clock, like the scene wait (`now` may be a test's frozen clock); the
+    // room before `deadlineMs` on the `now` clock, which the deadline belongs to.
+    const started = Date.now();
+    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - keepMs;
+    const budgetMs = Math.max(1, Math.min(warmUpMs, roomMs));
+    let launches = 0;
+    let launchFailures = 0;
+    for (;;) {
+      launches++;
+      try {
+        await run(launch);
+        await waitForScene(Math.max(1, Math.min(sceneTimeoutMs, budgetMs - (Date.now() - started))));
+        break;
+      } catch (e) {
+        if (!(e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'flow_failed'))) throw e;
+        // A failed launch step may be boot-time flakiness, but a refused launch or a wrong channel id
+        // fails every time: allow it 2 more tries, then pass the failure on as it is.
+        if (e.code === 'flow_failed' && ++launchFailures > 2) throw e;
+        // A relaunch needs room for its launch step (up to 30 s) and the probes after it: with less
+        // left, end here rather than run past the budget.
+        if (budgetMs - (Date.now() - started) < Math.min(sceneTimeoutMs, 45_000)) {
+          if (e.code === 'flow_failed') throw e;
+          if (budgetMs < warmUpMs) {
+            throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(budgetMs / 1000)} s by the deadline after ${launches} launches (${e.message})`);
+          }
+          throw new RunnerError('scene_timeout', `the warm-up showed no scene in ${Math.round(warmUpMs / 1000)} s and ${launches} launches (${e.message})`);
+        }
+        log('warm-up retry', { launches, reason: e.message });
+        // Through runFlow, so a key press that never answers is cut by its call timeout.
+        const home = await runFlow(o.device, { name: 'home', steps: [{ press: 'Home' }] });
+        if (!home.ok) log('warm-up home failed', { error: home.steps.find((x) => x.error)?.error ?? 'unknown' });
+        await sleep(1000);
+      }
+    }
+    log('warm-up', { seconds: Math.round((Date.now() - started) / 1000), launches });
+  }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];
     for (const build of order) {

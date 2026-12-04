@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { channelVariants, compareBuilds, type CompareBuildsOptions } from '../src/compare.js';
+import { channelVariants, compareBuilds, typicalTryMs, warmUpAllowanceMs, type CompareBuildsOptions } from '../src/compare.js';
 import { rrmMetrics, rrmPanelCounts } from '../src/metrics.js';
 import { RunnerError } from '../src/errors.js';
 
@@ -67,6 +67,7 @@ function options(over: Partial<CompareBuildsOptions> = {}) {
     flow: { name: 'browse', steps: [{ press: 'Down' }] },
     outDir,
     repeats: 2,
+    warmUpMs: 0, // tested on its own below
     now: () => t,
     capture: {
       bsprof: async (o) => {
@@ -173,7 +174,7 @@ test('compareBuilds refuses bad options before touching the device', async () =>
   for (const over of [
     { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
     { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
-    { reportOnly: { m: 'a | b' } }, { reportOnly: null },
+    { reportOnly: { m: 'a | b' } }, { reportOnly: null }, { warmUpMs: -1 }, { warmUpMs: 600_001 },
   ]) {
     const { opts, calls } = options(over as never);
     await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError);
@@ -555,4 +556,151 @@ test('channelVariants keeps a BOM at the start of an entry name', () => {
   const out = channelVariants(rawZip([MANIFEST, [bomName, Buffer.from('a'), false]])).plain;
   // Read the raw bytes: fflate's own reader would strip the BOM again.
   assert.ok(out.includes(bomName), 'the name keeps its BOM bytes');
+});
+
+test('compareBuilds warms the device up once, without the profiler, before the first measurement', async () => {
+  const { opts, calls } = options({ repeats: 1, warmUpMs: 1000 });
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  const installs = calls.filter((c) => c.startsWith('install'));
+  assert.deepEqual(installs.slice(0, 2), ['install plain', 'install profile']);
+  assert.equal(installs.length, 5);
+  assert.deepEqual(events.filter(([e]) => e === 'warm-up').length, 1);
+});
+
+test('compareBuilds: a warm-up that never shows a scene throws scene_timeout with what ECP last said', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 700, sceneTimeoutMs: 300, now: Date.now });
+  opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last: 0 root nodes, active app: dev/.test(e.message));
+});
+
+test('compareBuilds: a scene_timeout comes even when the active-app query hangs', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 200, now: Date.now });
+  const dev = fakeDevice(1_000_000).device;
+  // The active-app query hangs once the scene wait has begun (the launch step still gets its answer).
+  let polled = false;
+  opts.device = {
+    ...dev,
+    ecp: (p: string, m?: 'GET' | 'POST') => {
+      if (p === 'query/sgnodes/roots') polled = true;
+      return p === 'query/active-app' && polled ? new Promise<string>(() => {}) : dev.ecp(p, m);
+    },
+  };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /active app: none/.test(e.message));
+});
+
+test('typicalTryMs: about 3 minutes with the defaults; warmUpAllowanceMs: 150 s', () => {
+  assert.equal(typicalTryMs(), 170_000);
+  assert.equal(typicalTryMs(40, 20), 180_000);
+  assert.equal(warmUpAllowanceMs(), 150_000);
+});
+
+test('compareBuilds checks the deadline before the warm-up too', async () => {
+  const { opts, calls } = options({ repeats: 1, warmUpMs: 1000, now: Date.now });
+  opts.deadlineMs = Date.now() + 1000;
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time');
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 0);
+});
+
+test('compareBuilds cuts a warm-up that would run past the deadline, with out_of_time', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 60_000, now: Date.now });
+  opts.device = fakeDevice(1_000_000).device; // never a scene
+  opts.deadlineMs = Date.now() + 2 * 170_000 + 1500; // room for about 1.5 s of warm-up
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /cut at/.test(e.message));
+});
+
+test('compareBuilds warm-up: a launch that stalls is left with Home, and the next launch shows the scene', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300, now: Date.now });
+  let launches = 0;
+  const dev = fakeDevice(0).device;
+  const keys: string[] = [];
+  opts.device = {
+    ...dev,
+    keypress: async (k: string) => void keys.push(k),
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches >= 2 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+  assert.equal(events.filter(([e]) => e === 'warm-up retry').length, 1);
+  assert.equal(keys[0], 'Home');
+});
+
+test('compareBuilds warm-up: a no-scene device with a frozen clock still ends, and a failed launch step is relaunched', async () => {
+  const frozen = options({ repeats: 1, warmUpMs: 700, sceneTimeoutMs: 300 }); // options() keeps its frozen fake clock
+  frozen.opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(frozen.opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
+
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300 });
+  const dev = fakeDevice(0).device;
+  let posts = 0;
+  opts.device = {
+    ...dev,
+    // The first launch request fails, so the launch step fails; the next one works.
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev' && posts++ === 0) throw new Error('launch refused');
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  assert.ok(events.some(([e, d]) => e === 'warm-up retry' && /launch refused/.test(String(d.reason))));
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+});
+
+test('compareBuilds warm-up: a launch that always fails stops after 2 retries with flow_failed', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 60_000, sceneTimeoutMs: 300 });
+  const dev = fakeDevice(0).device;
+  let posts = 0;
+  opts.device = {
+    ...dev,
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') {
+        posts++;
+        throw new Error('launch forbidden');
+      }
+      return dev.ecp(p, m);
+    },
+  };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /launch forbidden/.test(e.message));
+  assert.equal(posts, 3);
+});
+
+test('compareBuilds warms up by default', async () => {
+  const { opts, calls } = options({ repeats: 1 });
+  delete (opts as { warmUpMs?: number }).warmUpMs;
+  const events: string[] = [];
+  opts.log = (e) => events.push(e);
+  await compareBuilds(opts);
+  assert.ok(events.includes('warm-up'));
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 5);
+});
+
+test('compareBuilds warm-up logs a Home press that fails, then still relaunches', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300, now: Date.now });
+  let launches = 0;
+  const dev = fakeDevice(0).device;
+  opts.device = {
+    ...dev,
+    keypress: async (k: string) => {
+      if (k === 'Home') throw new Error('key refused');
+    },
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches >= 2 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  assert.ok(events.some(([e, d]) => e === 'warm-up home failed' && /key refused/.test(String(d.error))));
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
 });
