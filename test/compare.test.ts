@@ -684,3 +684,25 @@ test('compareBuilds warms up by default', async () => {
   assert.ok(events.includes('warm-up'));
   assert.equal(calls.filter((c) => c.startsWith('install')).length, 5);
 });
+
+test('compareBuilds warm-up logs a Home press that fails, then still relaunches', async () => {
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300, now: Date.now });
+  let launches = 0;
+  const dev = fakeDevice(0).device;
+  opts.device = {
+    ...dev,
+    keypress: async (k: string) => {
+      if (k === 'Home') throw new Error('key refused');
+    },
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches >= 2 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts).catch(() => {});
+  assert.ok(events.some(([e, d]) => e === 'warm-up home failed' && /key refused/.test(String(d.error))));
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+});

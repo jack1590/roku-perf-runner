@@ -426,7 +426,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         }
         log('warm-up retry', { launches, reason: e.message });
         // Through runFlow, so a key press that never answers is cut by its call timeout.
-        await runFlow(o.device, { name: 'home', steps: [{ press: 'Home' }] }).catch(() => {});
+        const home = await runFlow(o.device, { name: 'home', steps: [{ press: 'Home' }] });
+        if (!home.ok) log('warm-up home failed', { error: home.steps.find((x) => x.error)?.error ?? 'unknown' });
         await sleep(1000);
       }
     }
