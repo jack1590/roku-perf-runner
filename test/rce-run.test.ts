@@ -283,4 +283,5 @@ test('runOnRce logs error messages on one line, so they cannot start a workflow 
 test('errorText escapes C1, line separators and bidi controls too', async () => {
   const { errorText } = await import('../src/errors.js');
   assert.equal(errorText(new Error('a\u0085b\u2028c\u202ed')), 'a\\u0085b\\u2028c\\u202ed');
+  assert.equal(errorText(new Error('x\u200ey\u061cz\u200b\ufeff')), 'x\\u200ey\\u061cz\\u200b\\ufeff');
 });
