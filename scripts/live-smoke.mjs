@@ -100,6 +100,22 @@ for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
   });
 }
 
+/**
+ * The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
+ * shortcut: a fixed retry here; move it into roku-perf's captureBsprof if other callers hit it.
+ */
+async function captureProfile(options) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await captureBsprof(options);
+    } catch (e) {
+      if (attempt >= 10 || !/HTTP 503/.test(e.message)) throw e;
+      console.log(`profiler not ready (503), retry ${attempt}`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
 let failed = false;
 try {
   starting = rce.start(device.id, {
@@ -119,9 +135,9 @@ try {
 
   // Profile the key presses: the capture runs while the flow does, then presses Home to end it.
   const target = { instanceUrl: ready.running_device?.instance_api_url, token };
-  const capture = captureBsprof({ target, out: path.join(out, 'smoke.bsprof'), seconds: 15 });
+  const capture = captureProfile({ target, out: path.join(out, 'smoke.bsprof'), seconds: 15 });
   capture.catch(() => {}); // an early failure must not crash the script before `finally` stops the Run
-  const browse = await runFlow(instance, { name: 'browse', steps: [{ wait: 2000 }, { press: 'Down', times: 3, gapMs: 500 }] });
+  const browse = await runFlow(instance, { name: 'browse', steps: [{ wait: 5000 }, { press: 'Down', times: 3, gapMs: 500 }] });
   console.log('flow', JSON.stringify(browse));
   if (!browse.ok) failed = true;
   const b = await capture;
