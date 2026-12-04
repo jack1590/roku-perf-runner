@@ -1,4 +1,5 @@
 import { RceClient, type RceInstance } from 'roku-rce';
+import { errorText } from './errors.js';
 
 /** The part of a roku-rce `RceClient` a Run needs. */
 export type RceRunClient = Pick<RceClient, 'findDevice' | 'listSnapshots' | 'start' | 'waitUntilReady' | 'instance' | 'stopStartedRuns' | 'waitUntilShutdown'>;
@@ -40,7 +41,6 @@ export interface RunContext {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Starts one billed Cloud Device Run from a Snapshot, runs `body` on it, and always stops the Run it
@@ -76,7 +76,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
           return true;
         }
       } catch (e) {
-        log(`stop failed: ${message(e)}`);
+        log(`stop failed: ${errorText(e)}`);
       }
       if (attempt < attempts) await sleep(retryMs);
     }
@@ -120,7 +120,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   // A throw nothing awaits (a timer, a stray promise) would end the process without the stop below.
   for (const event of ['uncaughtException', 'unhandledRejection']) {
     listeners.push([event, async (e: unknown) => {
-      log(`${event}: ${message(e)}`);
+      log(`${event}: ${errorText(e)}`);
       errored = true;
       if (stopping) {
         // A stop is already under way: let it finish, but the job must still fail.
@@ -164,7 +164,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
     const target = { instanceUrl, token: o.token };
     passed = await body({ instance, target, startedAtMs });
   } catch (e) {
-    log(`error: ${message(e)}`);
+    log(`error: ${errorText(e)}`);
   } finally {
     // After a signal or error event its handler does the stop and exits. Once this stop begins, they defer to it.
     if (!stopping) {

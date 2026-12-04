@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { channelVariants, compareBuilds } from './compare.js';
+import { errorText } from './errors.js';
 import { validateFlow } from './flow.js';
 import { runOnRce } from './rce-run.js';
 import { reportMarkdown, type Report } from './report.js';
@@ -89,7 +90,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     channelVariants(opts.base);
     channelVariants(opts.head);
   } catch (e) {
-    log(`error: ${e instanceof Error ? e.message : String(e)}\n\n${USAGE}`);
+    log(`error: ${errorText(e)}\n\n${USAGE}`);
     return 2;
   }
 
@@ -125,7 +126,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
           try {
             appendFileSync(env.GITHUB_STEP_SUMMARY, `## roku-perf-runner\n\n${md}`);
           } catch (e) {
-            log(`could not write the job summary: ${e instanceof Error ? e.message : String(e)}`);
+            log(`could not write the job summary: ${errorText(e)}`);
           }
         }
         log(md);
@@ -134,7 +135,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     );
   } catch (e) {
     // Before or around the Run (the output folder, the device or Snapshot lookup): nothing was compared.
-    log(`error: ${e instanceof Error ? e.message : String(e)}`);
+    log(`error: ${errorText(e)}`);
     return 2;
   }
   const { passed, stopped } = result;

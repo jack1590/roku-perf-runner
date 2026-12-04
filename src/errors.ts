@@ -9,3 +9,11 @@ export class RunnerError extends Error {
     this.code = code;
   }
 }
+
+/**
+ * An error's message on one line: newlines and other control characters escaped, so text from a
+ * device or the RCE API can't start a CI workflow command (`::error::`) in a log.
+ */
+export function errorText(e: unknown): string {
+  return JSON.stringify(e instanceof Error ? e.message : String(e)).slice(1, -1);
+}

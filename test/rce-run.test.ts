@@ -270,3 +270,12 @@ test('runOnRce quotes the device name in its warnings', async () => {
   assert.ok(lines.every((l) => !l.includes('\n::warning::')));
   assert.ok(lines.some((l) => l.includes('"perf\\n::warning::injected"')));
 });
+
+test('runOnRce logs error messages on one line, so they cannot start a workflow command', async () => {
+  const { opts, lines } = options();
+  await runOnRce(opts, async () => {
+    throw new Error('device said\n::error::injected');
+  });
+  assert.ok(lines.every((l) => !l.includes('\n::error::injected')));
+  assert.ok(lines.some((l) => l.includes('device said\\n::error::injected')));
+});
