@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `bsprofMetrics`: CPU time, calls and memory totals from a `.bsprof`, as `compare()` input. A file that is not a complete profile gives `{}`.
+- The live smoke also captures a Resource Monitor session with every panel on Linux (roku-perf 0.3.1) and checks that it flushed.
+
 ## [0.1.1] - 2026-12-03
 
 ### Fixed

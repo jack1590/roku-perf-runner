@@ -43,7 +43,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "roku-perf": "^0.3.0",
+    "roku-perf": "^0.3.1",
     "roku-rce": "^1.0.0",
     "typescript": "^7.0.2"
   },
