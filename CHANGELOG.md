@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 - `compareBuilds` warms the device up before measuring: it launches the base build without the profiler and relaunches it until a scene shows (`warmUpMs`, default 4 min); a Cloud Device just booted sometimes ran no BrightScript on its first launches. A warm-up cut short by `deadlineMs` throws `out_of_time`; one whose launch step fails 3 times throws `flow_failed`. A `scene_timeout` now says what ECP last reported. `typicalTryMs()` and `warmUpAllowanceMs()` estimate a build and repeat and the warm-up, for sizing a Run; the CLI's smallest Run is about 13 min with the defaults.
 - The `roku-perf-runner compare` CLI for CI steps: one Cloud Device Run, `compareBuilds`, the report files and the job summary; exit codes 0 pass, 1 fail, 2 could not compare, 130/143 cancelled. Also exported as `cliMain` and `CLI_USAGE`.
