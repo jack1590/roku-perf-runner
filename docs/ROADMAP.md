@@ -18,8 +18,8 @@ The first user is a Roku channel team: a perf job after each release candidate c
 - **Runs finish and clean up:** the live smoke run completes its flows and captures, and the Cloud Device is `shutdown` afterwards, also when a step fails.
 - **Captures are complete:** a profiler capture ends with `endedBy: 'device'`; a Resource Monitor session has `flushed: true`.
 - **Captures cover the flow:** a metric only counts if its samples were taken while the flow ran. The report lists every Resource Monitor panel with its sample count inside the flow window, for each build. A panel with none is marked `missing` there and not compared, even when both builds lack it. Resource Monitor reports 0, not nothing, for nodes, textures and rendezvous before the channel's scene exists, so a sample count alone does not prove the scene was up: the window starts once the flow has seen the scene.
-- **Verdicts are stable:** comparing a build with itself (A/A) reports every metric as `same`. The noise band per metric comes from CI runs, never from a local run.
-- **Cost stays bounded:** every Run has a `maxRuntime` cap, and the live smoke uses one Run.
+- **Verdicts are stable:** comparing a build with itself (A/A) reports every gated metric as `same`. A metric that measures the device's history instead of the build is report-only: the report shows it, says why, and never calls it `worse`; it is still owed, so a missing one fails. The noise band per metric comes from CI runs, never from a local run.
+- **Cost stays bounded:** every Run has a `maxRuntime` cap: 15 min for the live smoke, 25 min for a live comparison. Each uses one Run.
 
 ## Milestones
 
@@ -30,8 +30,8 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 ### M1 — Compare two builds
 - **Goal:** one call compares build A and build B and writes a report.
-- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it. The report states the RCE minutes the comparison used, and an A/B comparison with the default repeats fits in one Run's `maxRuntime`. The A/A report shows a non-zero in-window sample count for every Resource Monitor panel, and non-zero `rrm_nodes_peak` and `rrm_texture_bytes_peak` in every repeat.
-- **Steps:** 1a metrics from `.bsprof` (bsprof-cli) and Resource Monitor sessions; 1b Resource Monitor capture on Linux CI (roku-perf 0.3.0); 1c-i flow-window metrics, panel counts and a fail-closed report (PR #3); 1c-ii `compareBuilds()` with N repeats, JSON + Markdown report, thresholds and exit code. The caller passes one package per build; the runner profiles it with the profiler keys and captures Resource Monitor without them (a build with `bsprof_data_dest=network` and no profiler client showed no scene for 61 s). The flow loops for the whole Resource Monitor session, and every repeat that captured Resource Monitor passes `rrmPanelCounts` to the report; 1d CLI for CI steps.
+- **Done when:** an A/A run on CI gives `same` for every gated metric (on RCE, `rrm_texture_bytes_peak` is report-only, see 1c-iii), and an A/B run with a known slowdown flags it. The report states the RCE minutes the comparison used, and an A/B comparison with the default repeats fits in one Run's `maxRuntime`. The A/A report shows a non-zero in-window sample count for every Resource Monitor panel, and non-zero `rrm_nodes_peak` and `rrm_texture_bytes_peak` in every repeat.
+- **Steps:** 1a metrics from `.bsprof` (bsprof-cli) and Resource Monitor sessions; 1b Resource Monitor capture on Linux CI (roku-perf 0.3.0); 1c-i flow-window metrics, panel counts and a fail-closed report (PR #3); 1c-ii `compareBuilds()` with N repeats, JSON + Markdown report, thresholds and exit code. The caller passes one package per build; the runner profiles it with the profiler keys and captures Resource Monitor without them (a build with `bsprof_data_dest=network` and no profiler client showed no scene for 61 s). The flow loops for the whole Resource Monitor session, and every repeat that captured Resource Monitor passes `rrmPanelCounts` to the report (PR #5); 1c-iii report-only metrics: on RCE, `rrm_texture_bytes_peak` grows about 2.11 MB with every launch whatever the build (A/A run 47381168013), so `compareBuilds` makes it report-only by default and a caller can change the list; proved by replaying that A/A's repeats, no new Run; 1d CLI for CI steps. 0.2.0 is released after the merge that completes M1.
 
 ### M2 — First consumer
 - **Goal:** a channel team's release workflow runs a comparison after each release candidate and posts the summary.
@@ -40,6 +40,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 - **LAN devices:** a `Device` for a Roku on the local network (ECP plus the dev password), so teams without RCE can run the same flows and comparison.
 - **Device pool:** run builds or repeats on several Cloud Devices in parallel.
-- **Noise gate:** per-metric noise bands learned from A/A runs.
+- **Noise gate:** per-metric noise bands learned from A/A runs. With an odd number of repeats, ABBA does not cancel a linear drift in the medians.
+- **Texture on RCE:** find out if rebooting between builds, or a LAN device, stops `rrm_texture_bytes_peak` drifting; if so, gate it again there.
 
 ## Parked
