@@ -61,3 +61,12 @@ test('sceneRootCount reads the root node count of query/sgnodes/roots', () => {
     assert.equal(sceneRootCount(xml), undefined, xml);
   }
 });
+
+test('sceneRootCount: garbage, truncated, huge and non-string input give undefined', () => {
+  for (const xml of ['', 'not xml', '<Root_Nodes node-count="3', '<<<<>>>>', '\u0000\uffff', undefined, null, 5, {}]) {
+    assert.equal(sceneRootCount(xml as never), undefined);
+  }
+  const started = Date.now();
+  assert.equal(sceneRootCount('<Root_Nodes a="b">'.repeat(200_000)), undefined);
+  assert.ok(Date.now() - started < 1_000, 'Root_Nodes reader took too long');
+});

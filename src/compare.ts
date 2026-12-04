@@ -6,7 +6,7 @@ import { RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, type Report } from './report.js';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 // Roku caps a sideloaded channel far below these; anything bigger is not a channel.
@@ -69,9 +69,12 @@ export interface RepeatRecord {
   panelCounts: Record<string, number>;
 }
 
-/** The two installs of one channel zip: `profile` with roku-perf's profiler keys, `plain` with every `bsprof_*` line removed. */
-export function channelVariants(zip: Buffer): { profile: Buffer; plain: Buffer } {
-  if (!Buffer.isBuffer(zip) || zip.length > MAX_ZIP_BYTES) throw new RunnerError('bad_input', `the channel must be a zip of at most ${MAX_ZIP_BYTES} bytes`);
+/**
+ * The two installs of one channel zip: `profile` with roku-perf's profiler keys, `plain` with every
+ * `bsprof_*` line removed. `limits` caps the zip and its unzipped size (defaults 64 MiB and 256 MiB).
+ */
+export function channelVariants(zip: Buffer, limits = { zipBytes: MAX_ZIP_BYTES, unzippedBytes: MAX_UNZIPPED_BYTES }): { profile: Buffer; plain: Buffer } {
+  if (!Buffer.isBuffer(zip) || zip.length > limits.zipBytes) throw new RunnerError('bad_input', `the channel must be a zip of at most ${limits.zipBytes} bytes`);
   let files: Record<string, Uint8Array>;
   let total = 0;
   try {
@@ -79,7 +82,7 @@ export function channelVariants(zip: Buffer): { profile: Buffer; plain: Buffer }
     files = unzipSync(new Uint8Array(zip), {
       filter: (f) => {
         total += f.originalSize;
-        if (total > MAX_UNZIPPED_BYTES) throw new RunnerError('bad_input', `the channel unzips to more than ${MAX_UNZIPPED_BYTES} bytes`);
+        if (total > limits.unzippedBytes) throw new RunnerError('bad_input', `the channel unzips to more than ${limits.unzippedBytes} bytes`);
         return true;
       },
     });
@@ -127,6 +130,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
+  mkdirSync(o.outDir, { recursive: true });
   const variants = { base: channelVariants(o.base), head: channelVariants(o.head) };
   const now = o.now ?? Date.now;
   const log = o.log ?? (() => {});

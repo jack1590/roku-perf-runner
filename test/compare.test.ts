@@ -170,9 +170,10 @@ test('channelVariants handles CRLF and a BOM, and refuses an oversized zip or on
   assert.doesNotMatch(manifestOf(v.plain), /bsprof_/);
   assert.match(manifestOf(v.plain), /^major_version=1$/m);
   assert.equal(manifestOf(v.profile).match(/^bsprof_enable=1$/gm)?.length, 1);
-  assert.throws(() => channelVariants(Buffer.alloc(64 * 1024 * 1024 + 1)), (e) => e instanceof RunnerError && /at most/.test(e.message));
-  const bomb = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'big.bin': new Uint8Array(257 * 1024 * 1024) }, { level: 1 }));
-  assert.throws(() => channelVariants(bomb), (e) => e instanceof RunnerError && /unzips to more/.test(e.message));
+  const small = { zipBytes: 4096, unzippedBytes: 1000 };
+  assert.throws(() => channelVariants(Buffer.alloc(4097), small), (e) => e instanceof RunnerError && /at most/.test(e.message));
+  const bomb = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'big.bin': new Uint8Array(1001) }));
+  assert.throws(() => channelVariants(bomb, small), (e) => e instanceof RunnerError && /unzips to more/.test(e.message));
 });
 
 test('compareBuilds: a flow that outlasts the profile throws profile_too_short', async () => {
