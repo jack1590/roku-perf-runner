@@ -14,7 +14,10 @@ const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
 const MAX_ENTRIES = 10_000;
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+// Strict, and a leading BOM is part of the name.
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+// What fflate uses for names flagged UTF-8.
+const FFLATE_UTF8 = new TextDecoder();
 const SCENE_POLL_MS = 5_000;
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
@@ -92,10 +95,11 @@ export interface ZipLimits {
 }
 
 /**
- * Each entry's CRC-32 and whether its name is flagged UTF-8, by the name fflate gives it, from the
- * zip's central directory; `undefined` if it can't be read.
+ * From the zip's central directory: each entry's CRC-32 and its real name (its own bytes as UTF-8),
+ * keyed by the name fflate gives it. `undefined` if the directory can't be read. Throws `bad_input`
+ * for a name that isn't UTF-8, or for two entries fflate would read as one.
  */
-function centralEntries(zip: Buffer): Map<string, { crc: number; utf8: boolean }> | undefined {
+function centralEntries(zip: Buffer): Map<string, { crc: number; name: string }> | undefined {
   const min = Math.max(0, zip.length - 65_557);
   let end = -1;
   for (let i = zip.length - 22; i >= min; i--) {
@@ -114,14 +118,24 @@ function centralEntries(zip: Buffer): Map<string, { crc: number; utf8: boolean }
     count = Number(zip.readBigUInt64LE(z64 + 24));
     at = Number(zip.readBigUInt64LE(z64 + 48));
   }
-  const crcs = new Map<string, { crc: number; utf8: boolean }>();
+  const crcs = new Map<string, { crc: number; name: string }>();
   for (let n = 0; n < count; n++) {
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) return undefined;
     const nameLen = zip.readUInt16LE(at + 28);
     // Names are UTF-8 only with flag bit 11 set (Info-ZIP on Unix leaves it off), as fflate reads them.
-    const utf8 = (zip.readUInt16LE(at + 8) & 0x800) !== 0;
-    const name = zip.toString(utf8 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLen);
-    crcs.set(name, { crc: zip.readUInt32LE(at + 16), utf8 });
+    const raw = zip.subarray(at + 46, at + 46 + nameLen);
+    // fflate decodes a name flagged UTF-8 (bit 11) with a default TextDecoder, and any other as
+    // latin1 (Info-ZIP on Unix leaves the flag off). zipSync writes names back as UTF-8, so the real
+    // name is the raw bytes as strict UTF-8; bytes that aren't UTF-8 have no name we can trust.
+    const key = zip.readUInt16LE(at + 8) & 0x800 ? FFLATE_UTF8.decode(raw) : raw.toString('latin1');
+    let name: string;
+    try {
+      name = UTF8.decode(raw);
+    } catch {
+      throw new RunnerError('bad_input', `the channel entry name ${JSON.stringify(key.slice(0, 64))} is not UTF-8`);
+    }
+    if (crcs.has(key)) throw new RunnerError('bad_input', `the channel has two entries named ${JSON.stringify(name.slice(0, 64))}`);
+    crcs.set(key, { crc: zip.readUInt32LE(at + 16), name });
     at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   return crcs;
@@ -159,19 +173,12 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
   for (const [name, data] of Object.entries(files)) {
     if (crcs.get(name)?.crc !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${JSON.stringify(name.slice(0, 64))} does not match its header`);
   }
-  // fflate reads a name without the UTF-8 flag as latin1, and zipSync writes names as UTF-8: put the
-  // name's own bytes back, so the installed channel has the caller's file names. Bytes that are not
-  // UTF-8 (a legacy code page) have no name we could be sure of, so the zip is refused.
+  // Every entry must come out of fflate under its own key (it merges equal keys and drops `__proto__`).
+  if (Object.keys(files).length !== crcs.size) throw new RunnerError('bad_input', 'the channel has entries with clashing names');
+  // Put each entry under its real name, so the installed channel has the caller's file names.
   const named: Record<string, Uint8Array> = {};
-  for (const [name, data] of Object.entries(files)) {
-    let real = name;
-    if (!crcs.get(name)?.utf8 && /[^\x00-\x7f]/.test(name)) {
-      try {
-        real = UTF8.decode(Buffer.from(name, 'latin1'));
-      } catch {
-        throw new RunnerError('bad_input', `the channel entry name ${JSON.stringify(name.slice(0, 64))} is not UTF-8`);
-      }
-    }
+  for (const [key, data] of Object.entries(files)) {
+    const real = (crcs.get(key) as { name: string }).name;
     if (Object.hasOwn(named, real)) throw new RunnerError('bad_input', `the channel has two entries named ${JSON.stringify(real.slice(0, 64))}`);
     named[real] = data;
   }

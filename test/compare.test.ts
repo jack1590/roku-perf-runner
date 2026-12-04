@@ -490,5 +490,63 @@ test('channelVariants refuses an entry name that is neither flagged UTF-8 nor va
     bad.writeUInt16LE(bad.readUInt16LE(flagAt) & ~0x800, flagAt); // no UTF-8 flag
     Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x70, 0x6e, 0x67, 0x20]).subarray(0, name.length).copy(name); // "caf\x82.png " cut to length
   }
-  assert.throws(() => channelVariants(bad), (e) => e instanceof RunnerError && /name/.test(e.message));
+  assert.throws(() => channelVariants(bad), (e) => e instanceof RunnerError && /not UTF-8/.test(e.message));
+});
+
+/** A stored zip built by hand: entries of [raw name bytes, data, UTF-8 flag]. */
+function rawZip(entries: [Buffer, Buffer, boolean][]) {
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data, utf8] of entries) {
+    const crc = zlib.crc32(data);
+    const l = Buffer.alloc(30);
+    l.writeUInt32LE(0x04034b50, 0);
+    l.writeUInt16LE(20, 4);
+    l.writeUInt16LE(utf8 ? 0x800 : 0, 6);
+    l.writeUInt32LE(crc, 14);
+    l.writeUInt32LE(data.length, 18);
+    l.writeUInt32LE(data.length, 22);
+    l.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(20, 4);
+    c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(utf8 ? 0x800 : 0, 8);
+    c.writeUInt32LE(crc, 16);
+    c.writeUInt32LE(data.length, 20);
+    c.writeUInt32LE(data.length, 24);
+    c.writeUInt16LE(name.length, 28);
+    c.writeUInt32LE(offset, 42);
+    locals.push(l, name, data);
+    central.push(c, name);
+    offset += 30 + name.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+const MANIFEST: [Buffer, Buffer, boolean] = [Buffer.from('manifest'), Buffer.from('title=x\n'), false];
+
+test('channelVariants refuses names fflate would merge or drop, and flagged names that are not UTF-8', () => {
+  const clash = rawZip([MANIFEST, [Buffer.from('caf\u00c3\u00a9.png', 'utf8'), Buffer.from('a'), true], [Buffer.from([0x63, 0x61, 0x66, 0xc3, 0xa9, 0x2e, 0x70, 0x6e, 0x67]), Buffer.from('b'), false]]);
+  assert.throws(() => channelVariants(clash), (e) => e instanceof RunnerError && /two entries|clashing/.test(e.message));
+  const twice = rawZip([MANIFEST, [Buffer.from('a.png'), Buffer.from('a'), false], [Buffer.from('a.png'), Buffer.from('b'), false]]);
+  assert.throws(() => channelVariants(twice), (e) => e instanceof RunnerError && /two entries/.test(e.message));
+  const proto = rawZip([MANIFEST, [Buffer.from('__proto__'), Buffer.from('a'), false]]);
+  assert.throws(() => channelVariants(proto), (e) => e instanceof RunnerError && /clashing/.test(e.message));
+  const flaggedBad = rawZip([MANIFEST, [Buffer.from([0x63, 0x61, 0x66, 0xff, 0x2e, 0x70, 0x6e, 0x67]), Buffer.from('a'), true]]);
+  assert.throws(() => channelVariants(flaggedBad), (e) => e instanceof RunnerError && /not UTF-8/.test(e.message));
+});
+
+test('channelVariants keeps a BOM at the start of an entry name', () => {
+  const bomName = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('x.png')]);
+  const out = channelVariants(rawZip([MANIFEST, [bomName, Buffer.from('a'), false]])).plain;
+  // Read the raw bytes: fflate's own reader would strip the BOM again.
+  assert.ok(out.includes(bomName), 'the name keeps its BOM bytes');
 });
