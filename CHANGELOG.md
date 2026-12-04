@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- `compareBuilds` warms the device up before measuring (`warmUpMs`, default 4 min): a Cloud Device just booted sometimes ran no BrightScript on its first launches. A `scene_timeout` now says what ECP last reported.
+- `compareBuilds` warms the device up before measuring (`warmUpMs`, default 4 min): a Cloud Device just booted sometimes ran no BrightScript on its first launches. A warm-up cut short by `deadlineMs` throws `out_of_time`. A `scene_timeout` now says what ECP last reported. `typicalTryMs()` estimates one build and repeat, for sizing a Run.
 - The `roku-perf-runner compare` CLI for CI steps: one Cloud Device Run, `compareBuilds`, the report files and the job summary; exit codes 0 pass, 1 fail, 2 could not compare, 130/143 cancelled. Also exported as `cliMain` and `CLI_USAGE`.
 - `runOnRce`: one Cloud Device Run that is always stopped, also on SIGINT/SIGTERM (exits 130/143), an uncaught exception or an unhandled rejection (exits `errorExitCode`, default 1). `roku-rce` is a runtime dependency now.
 - `RunnerError` codes `flow_failed`, `scene_timeout`, `profile_too_short` and `out_of_time`. `errorText` puts an error's message on one line for logs.
