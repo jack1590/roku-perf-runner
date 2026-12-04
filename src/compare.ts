@@ -14,6 +14,7 @@ const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 256 * 1024 * 1024;
 const MAX_ENTRIES = 10_000;
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
 const SCENE_POLL_MS = 5_000;
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
@@ -90,8 +91,11 @@ export interface ZipLimits {
   entries?: number;
 }
 
-/** CRC-32 of each entry, by name, from the zip's central directory; `undefined` if it can't be read. */
-function centralCrcs(zip: Buffer): Map<string, number> | undefined {
+/**
+ * Each entry's CRC-32 and whether its name is flagged UTF-8, by the name fflate gives it, from the
+ * zip's central directory; `undefined` if it can't be read.
+ */
+function centralEntries(zip: Buffer): Map<string, { crc: number; utf8: boolean }> | undefined {
   const min = Math.max(0, zip.length - 65_557);
   let end = -1;
   for (let i = zip.length - 22; i >= min; i--) {
@@ -110,13 +114,14 @@ function centralCrcs(zip: Buffer): Map<string, number> | undefined {
     count = Number(zip.readBigUInt64LE(z64 + 24));
     at = Number(zip.readBigUInt64LE(z64 + 48));
   }
-  const crcs = new Map<string, number>();
+  const crcs = new Map<string, { crc: number; utf8: boolean }>();
   for (let n = 0; n < count; n++) {
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) return undefined;
     const nameLen = zip.readUInt16LE(at + 28);
     // Names are UTF-8 only with flag bit 11 set (Info-ZIP on Unix leaves it off), as fflate reads them.
-    const name = zip.toString(zip.readUInt16LE(at + 8) & 0x800 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLen);
-    crcs.set(name, zip.readUInt32LE(at + 16));
+    const utf8 = (zip.readUInt16LE(at + 8) & 0x800) !== 0;
+    const name = zip.toString(utf8 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLen);
+    crcs.set(name, { crc: zip.readUInt32LE(at + 16), utf8 });
     at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   return crcs;
@@ -149,11 +154,28 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
     throw new RunnerError('bad_input', 'the channel is not a zip');
   }
   // fflate trusts the sizes in the headers and cuts an entry to them: a CRC that doesn't match catches it.
-  const crcs = centralCrcs(zip);
+  const crcs = centralEntries(zip);
   if (!crcs) throw new RunnerError('bad_input', 'the channel is not a zip');
   for (const [name, data] of Object.entries(files)) {
-    if (crcs.get(name) !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${JSON.stringify(name.slice(0, 64))} does not match its header`);
+    if (crcs.get(name)?.crc !== zlib.crc32(data)) throw new RunnerError('bad_input', `the channel entry ${JSON.stringify(name.slice(0, 64))} does not match its header`);
   }
+  // fflate reads a name without the UTF-8 flag as latin1, and zipSync writes names as UTF-8: put the
+  // name's own bytes back, so the installed channel has the caller's file names. Bytes that are not
+  // UTF-8 (a legacy code page) have no name we could be sure of, so the zip is refused.
+  const named: Record<string, Uint8Array> = {};
+  for (const [name, data] of Object.entries(files)) {
+    let real = name;
+    if (!crcs.get(name)?.utf8 && /[^\x00-\x7f]/.test(name)) {
+      try {
+        real = UTF8.decode(Buffer.from(name, 'latin1'));
+      } catch {
+        throw new RunnerError('bad_input', `the channel entry name ${JSON.stringify(name.slice(0, 64))} is not UTF-8`);
+      }
+    }
+    if (Object.hasOwn(named, real)) throw new RunnerError('bad_input', `the channel has two entries named ${JSON.stringify(real.slice(0, 64))}`);
+    named[real] = data;
+  }
+  files = named;
   if (!Object.hasOwn(files, 'manifest')) throw new RunnerError('bad_input', 'the channel zip has no manifest at its root');
   // latin1 maps each byte to one character and back, so bytes that are not UTF-8 survive the edit.
   // A UTF-8 BOM reads as three latin1 characters, not whitespace: set it aside so the first line matches.

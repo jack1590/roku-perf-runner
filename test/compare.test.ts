@@ -463,3 +463,32 @@ test('channelVariants strips a bsprof_ line right behind a UTF-8 BOM and keeps t
   assert.equal(plain.toString('utf8'), '\ufefftitle=x\n');
   assert.equal(strFromU8(unzipSync(new Uint8Array(v.profile)).manifest).match(/bsprof_enable=/g)?.length, 1);
 });
+
+test('channelVariants keeps entry names: a UTF-8 name without the UTF-8 flag comes back unchanged', { skip: !hasZipCli() }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-names-'));
+  writeFileSync(path.join(dir, 'manifest'), 'title=x\n');
+  mkdirSync(path.join(dir, 'images'));
+  writeFileSync(path.join(dir, 'images', 'café.png'), 'png');
+  const out = path.join(dir, 'c.zip');
+  execFileSync('zip', ['-qr', out, 'manifest', 'images'], { cwd: dir });
+  for (const variant of Object.values(channelVariants(readFileSync(out)))) {
+    assert.deepEqual(Object.keys(unzipSync(new Uint8Array(variant))).sort(), ['images/', 'images/café.png', 'manifest']);
+  }
+});
+
+test('channelVariants refuses an entry name that is neither flagged UTF-8 nor valid UTF-8', () => {
+  // A legacy code page name (0x82 is é in CP437): installing it under any guessed name would change the build.
+  const z = Buffer.from(zipSync({ manifest: strToU8('title=x\n'), 'café.png': strToU8('png') }));
+  const bad = Buffer.from(z);
+  for (let i = 0; i < bad.length - 4; i++) {
+    const sig = bad.readUInt32LE(i);
+    const at = sig === 0x04034b50 ? [i + 6, i + 26, i + 30] : sig === 0x02014b50 ? [i + 8, i + 28, i + 46] : undefined;
+    if (!at) continue;
+    const [flagAt, lenAt, nameAt] = at;
+    const name = bad.subarray(nameAt, nameAt + bad.readUInt16LE(lenAt));
+    if (name.toString('utf8') !== 'café.png') continue;
+    bad.writeUInt16LE(bad.readUInt16LE(flagAt) & ~0x800, flagAt); // no UTF-8 flag
+    Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x70, 0x6e, 0x67, 0x20]).subarray(0, name.length).copy(name); // "caf\x82.png " cut to length
+  }
+  assert.throws(() => channelVariants(bad), (e) => e instanceof RunnerError && /name/.test(e.message));
+});
