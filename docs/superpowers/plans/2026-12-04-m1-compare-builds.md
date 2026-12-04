@@ -12,7 +12,7 @@ Roadmap: M1 step 1c-ii and its Done when. Follows 1c-i (#3) and the PO's conditi
   1. **Profile:** install the profiler variant, launch, start the profile capture (retry while the stream answers HTTP 503, up to 10 s), wait until ECP shows the scene up, run the flow once. The flow must end before the capture does (`profile_too_short`; default 30 s). Profiler totals cover the whole capture.
   2. **Resource Monitor:** install the plain variant, launch, wait until the scene is up, start the capture, and loop the flow until the capture ends. The window runs from the first loop start to the moment the capture ended.
   3. Metrics: `bsprofMetrics` + `rrmMetrics(file, window)`, and `rrmPanelCounts(file, window)`.
-- **Scene up:** ECP `query/sgnodes/roots` reports a `node-count` above 0. Timeout 90 s by default. A build and repeat that times out is installed and tried once more (live A/B run 47384032816: the first launch ran no BrightScript in 40 s).
+- **Scene up:** ECP `query/sgnodes/roots` reports a `node-count` above 0. Timeout 90 s by default. A build and repeat that stalls (`scene_timeout` or `profile_too_short`) is installed and tried once more if the deadline leaves room (live A/B run 47384032816: the first launch ran no BrightScript in 40 s).
 - The report gets `expected` = every `bsprof_*` metric, so a broken profile fails closed; every Resource Monitor panel is counted, so every `rrm_*` metric is owed.
 - `rceStartedAtMs`, when given, turns into `rceMinutes` in the report.
 - Capture files go to `outDir/<build>-<repeat>.bsprof` and `.rrm.json`. `onRepeat` hands each over as it ends; `deadlineMs` throws `out_of_time` before a build and repeat that would overrun it, judged by the longest one so far. A session that did not flush counts no panel.

@@ -245,14 +245,21 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       if (o.deadlineMs !== undefined && began + longestMs > o.deadlineMs) {
         throw new RunnerError('out_of_time', `${name} would end after the deadline (the longest build and repeat so far took ${Math.round(longestMs / 1000)} s)`);
       }
-      // A Cloud Device sometimes never shows the scene after a launch: install and try once more.
+      // A Cloud Device sometimes stalls a launch (no scene, or a scene too late for the profile):
+      // install and try once more, if the deadline leaves room.
       let m: Awaited<ReturnType<typeof measure>>;
       for (let attempt = 1; ; attempt++) {
+        const tried = now();
         try {
           m = await measure(build, name);
           break;
         } catch (e) {
-          if (attempt >= 2 || !(e instanceof RunnerError && e.code === 'scene_timeout')) throw e;
+          const stalled = e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'profile_too_short');
+          if (attempt >= 2 || !stalled) throw e;
+          const needMs = Math.max(longestMs, now() - tried);
+          if (o.deadlineMs !== undefined && now() + needMs > o.deadlineMs) {
+            throw new RunnerError('out_of_time', `${name} stalled (${e.message}) and a second try would end after the deadline`);
+          }
           log('retry', { build, repeat: i + 1, reason: e.message });
         }
       }

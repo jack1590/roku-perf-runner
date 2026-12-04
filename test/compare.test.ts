@@ -307,3 +307,23 @@ test('compareBuilds installs and tries once more when the scene never comes up, 
   never.opts.device = fakeDevice(1_000_000).device;
   await assert.rejects(compareBuilds(never.opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
 });
+
+test('compareBuilds retries a profile cut short once, and not past the deadline', async () => {
+  const late = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 50 }] } });
+  let tries = 0;
+  const real = late.opts.capture!.bsprof!;
+  late.opts.capture!.bsprof = async (o) => {
+    tries++;
+    if (tries === 1) return real(o); // ends at once: the flow outlasts it
+    await new Promise((r) => setTimeout(r, 100));
+    return real(o);
+  };
+  const { repeats } = await compareBuilds(late.opts);
+  assert.equal(repeats.length, 2);
+  assert.equal(tries, 3);
+
+  const tight = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
+  tight.opts.device = fakeDevice(1_000_000).device;
+  tight.opts.deadlineMs = Date.now() + 250; // room for the first try, not for a second
+  await assert.rejects(compareBuilds(tight.opts), (e) => e instanceof RunnerError && e.code === 'out_of_time' && /stalled/.test(e.message));
+});
