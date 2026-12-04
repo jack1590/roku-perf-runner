@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.1.x (M0), M1 in progress. Flows, metrics, the report and `compareBuilds` work. A CLI for CI steps comes next in M1 (see `docs/ROADMAP.md`).
+Status: 0.1.x (M0), M1 in progress. Flows, metrics, the report, `compareBuilds` and the CLI work (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -13,6 +13,14 @@ npm install roku-perf-runner roku-rce
 ```
 
 Node.js 22.2 or later. The example below drives an RCE Cloud Device with [roku-rce](https://www.npmjs.com/package/roku-rce); any object with `keypress` and `ecp` works as the device.
+
+## In a CI step
+
+```sh
+npx roku-perf-runner compare --base previous.zip --head candidate.zip --flow flow.json --out out
+```
+
+It starts one Cloud Device Run from `RCE_DEVICE` and `RCE_SNAPSHOT` (with `RCE_TOKEN` and `RCE_DEV_PASSWORD`), runs `compareBuilds` (see below), always stops the Run, and writes `out/repeats.jsonl`, `out/report.json` and `out/report.md`, plus the GitHub job summary. Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not compare (bad arguments, a device error, or a stop that may have left the Run billing). Options: `--repeats` (default 3), `--threshold` (5), `--profile-seconds` (30), `--max-minutes` (the Run's cap, 25; the comparison stops 2 min before it). `flow.json` is a flow as below. In code, `runOnRce(options, body)` gives the same Run handling.
 
 ## Flows
 
@@ -69,7 +77,7 @@ Pass one channel zip per build. For each repeat (base and head in ABBA order) it
 1. deletes the old dev channel when the device can (`deleteDevChannel`, as on roku-rce), installs the build with the profiler keys (roku-perf's `withBsprof`), launches it, waits until ECP shows the scene, and profiles one run of the flow (`profileSeconds`, default 30; the flow must end before the capture does, and a flow that alone takes longer throws `bad_input`). The profiler totals cover the whole capture: channel start, the flow, the idle tail and the Home that ends it;
 2. installs the build with every `bsprof_*` line removed, launches it, waits for the scene, and loops the flow for a whole Resource Monitor session (about 60 s). A profiler build with no profiler client can take about 60 s to show its scene, and the profiler adds its own overhead.
 
-Only Resource Monitor samples taken while the flow looped count, a session that did not flush counts no panel, and the report needs every profiler metric and every Resource Monitor panel in every repeat (see Report). The flow should end where it began, so it can loop. Expect about 2 minutes per build and repeat on a Cloud Device. A build and repeat whose launch stalls (no scene, or a scene too late for the profile) is installed and tried once more, if `deadlineMs` leaves room: a Cloud Device sometimes stalls a launch. `compareBuilds` throws `flow_failed`, `scene_timeout` or `profile_too_short` (twice in a row), `out_of_time` (the next build and repeat would pass `deadlineMs`, judged by the longest one so far; before a retry, by an estimate of a whole one); device and capture errors pass through. `onRepeat` gets each build and repeat as it ends, so a failure later keeps what was measured. `channelVariants(zip, limits?)` gives the two installs on their own; it refuses a zip over 64 MiB, over 256 MiB unzipped, over 10000 entries, with an entry that doesn't match its CRC-32, or with an entry name that isn't UTF-8. Each `limits` field left out keeps its default. File names stay as they were in your zip.
+Only Resource Monitor samples taken while the flow looped count, a session that did not flush counts no panel, and the report needs every profiler metric and every Resource Monitor panel in every repeat (see Report). The flow should end where it began, so it can loop. Expect about 2 minutes per build and repeat on a Cloud Device. A build and repeat whose launch stalls (no scene, or a scene too late for the profile) is installed and tried once more, if `deadlineMs` leaves room: a Cloud Device sometimes stalls a launch. `compareBuilds` throws `flow_failed`, `scene_timeout` or `profile_too_short` (twice in a row), `out_of_time` (the next build and repeat would pass `deadlineMs`, judged by the longest one so far; before a retry, by an estimate of a whole one); device and capture errors pass through. `onRepeat` gets each build and repeat as it ends, so a failure later keeps what was measured. `channelVariants(zip, limits?)` gives the two installs on their own; it refuses a zip over 64 MiB, over 256 MiB unzipped, over 10000 entries, with an entry that doesn't match its CRC-32, with an entry name that isn't UTF-8, or with two entries that would get the same name. Each `limits` field left out keeps its default. File names stay as they were in your zip.
 
 ## Metrics from a profile
 
@@ -162,7 +170,7 @@ A metric is compared only if every repeat of both builds has it. A Resource Moni
 
 `npm run live:compare -- aa` (or `ab`) starts one Run capped at 25 min and runs `compareBuilds` with 3 repeats: the fixture against itself (`aa`: every gated metric must be `same`, and the scene must be up in every repeat), or against a copy that does 100 times the work per key press (`ab`: `bsprof_cpu_us` must be `worse`). It writes `out/report.json` and `out/report.md`.
 
-Both always stop the Run they started (`scripts/rce-run.mjs`). Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). They need `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+Both always stop the Run they started (`runOnRce`; `live:compare` goes through the CLI). Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). They need `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
 
 In GitHub they run only by hand: the `Live smoke (RCE)` workflow from the Actions tab (input `mode`: `smoke`, `aa` or `ab`), or the `run-live` label on a PR (the smoke). They use the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
 

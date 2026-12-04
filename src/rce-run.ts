@@ -1,0 +1,150 @@
+import { RceClient, type RceInstance } from 'roku-rce';
+
+/** The part of a roku-rce `RceClient` a Run needs. */
+export type RceRunClient = Pick<RceClient, 'findDevice' | 'listSnapshots' | 'start' | 'waitUntilReady' | 'instance' | 'stopStartedRuns' | 'waitUntilShutdown'>;
+
+/** The part of `process` a Run needs: its signals and error events, and a way to exit. */
+export interface RunProcess {
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  off(event: string, listener: (...args: unknown[]) => void): unknown;
+  exit(code: number): void;
+  exitCode?: number | string | null;
+}
+
+export interface RunOnRceOptions {
+  token: string;
+  devPassword: string;
+  /** Cloud Device name or id. */
+  device: string | number;
+  /** Snapshot name. It needs Network access Permissive (ECP answers 403 in Limited mode) and dev mode on. */
+  snapshot: string;
+  /** The Run's cap in seconds. */
+  maxRuntimeS: number;
+  log?: (line: string) => void;
+  /** For tests. */
+  client?: RceRunClient;
+  proc?: RunProcess;
+  /** Pause between stop attempts. Default 5000. */
+  stopRetryMs?: number;
+}
+
+export interface RunContext {
+  instance: RceInstance;
+  /** The same device for roku-perf's captures. */
+  target: { instanceUrl: string; token: string };
+  startedAtMs: number;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Starts one billed Cloud Device Run from a Snapshot, runs `body` on it, and always stops the Run it
+ * started: after `body`, on SIGINT/SIGTERM (then exits 130/143), and on an uncaught exception or an
+ * unhandled rejection (then exits 1). A failed stop is retried 3 times. Returns whether `body` passed
+ * and whether the stop is confirmed; `stopped: false` means the Run may still be billing.
+ */
+export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Promise<boolean>): Promise<{ passed: boolean; stopped: boolean }> {
+  if (!o.token || !o.devPassword || (o.device !== 0 && !o.device) || !o.snapshot) {
+    throw new Error('runOnRce needs token, devPassword, device and snapshot (RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT).');
+  }
+  if (!(Number.isInteger(o.maxRuntimeS) && o.maxRuntimeS > 0)) throw new Error('maxRuntimeS must be a whole number of seconds above 0');
+  const log = o.log ?? ((line: string) => console.error(line));
+  const proc = o.proc ?? (process as unknown as RunProcess);
+  const retryMs = o.stopRetryMs ?? 5000;
+  const rce: RceRunClient = o.client ?? new RceClient({ token: o.token, devPassword: o.devPassword });
+  const device = await rce.findDevice(o.device);
+  const snapshot = (await rce.listSnapshots(device.id)).find((s) => s.name === o.snapshot);
+  if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of ${device.name} is missing or not ready.`);
+
+  /** Stops the Runs this client started, retrying; false if one may still be billing. A Run someone else started is never touched. */
+  const stopOwnRuns = async (timeoutMs: number, attempts: number) => {
+    // Once a stop went out, success needs `shutdown` seen: a later stopStartedRuns may report nothing.
+    let stoppedAny = false;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const r = await rce.stopStartedRuns({ timeoutMs });
+        log(`stop ${JSON.stringify(r)}`);
+        stoppedAny ||= r.stopped.length > 0;
+        if (!r.failed.length) {
+          if (stoppedAny) await rce.waitUntilShutdown(device.id);
+          return true;
+        }
+      } catch (e) {
+        log(`stop failed: ${message(e)}`);
+      }
+      if (attempt < attempts) await sleep(retryMs);
+    }
+    log(`::error::A Run may still be billing on Cloud Device ${device.id} (${device.name}): stop it in the RCE portal.`);
+    return false;
+  };
+
+  let stopping = false;
+  let starting: Promise<unknown> | undefined;
+  // The stop a signal or error handler began, so the main path can wait for its real outcome.
+  let handlerStop: Promise<boolean> | undefined;
+  const listeners: [string, (...args: unknown[]) => void][] = [];
+  // A cancelled CI job gets SIGINT, then SIGTERM about 7.5 s later; the handler fits in that gap.
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    listeners.push([sig, async () => {
+      if (stopping) return;
+      stopping = true;
+      log(`${sig}: stopping the Run`);
+      handlerStop = (async () => {
+        // A start still waiting for its answer may not track its Run yet: give it up to 4 s to settle.
+        await Promise.race([starting?.catch(() => {}), sleep(4000)]);
+        return stopOwnRuns(3000, 1);
+      })();
+      await handlerStop;
+      proc.exit(code);
+    }]);
+  }
+  // A throw nothing awaits (a timer, a stray promise) would end the process without the stop below.
+  for (const event of ['uncaughtException', 'unhandledRejection']) {
+    listeners.push([event, async (e: unknown) => {
+      log(`${event}: ${message(e)}`);
+      if (stopping) {
+        // A stop is already under way: let it finish, but the job must still fail.
+        proc.exitCode = 1;
+        return;
+      }
+      stopping = true;
+      handlerStop = (async () => {
+        // No CI deadline here (unlike a signal): wait for a start in flight, or its Run would bill unseen.
+        await starting?.catch(() => {});
+        return stopOwnRuns(30_000, 3);
+      })();
+      await handlerStop;
+      proc.exit(1);
+    }]);
+  }
+  for (const [event, fn] of listeners) proc.on(event, fn);
+
+  let passed = false;
+  let stopped = false;
+  try {
+    const startedAtMs = Date.now();
+    starting = rce.start(device.id, {
+      snapshotId: snapshot.id,
+      firmwareVersionId: snapshot.firmware_version_id ?? undefined,
+      maxRuntime: o.maxRuntimeS,
+    });
+    await starting;
+    const ready = await rce.waitUntilReady(device.id);
+    const instance = rce.instance(ready);
+    const target = { instanceUrl: ready.running_device?.instance_api_url as string, token: o.token };
+    passed = await body({ instance, target, startedAtMs });
+  } catch (e) {
+    log(`error: ${message(e)}`);
+  } finally {
+    // After a signal or error event its handler does the stop and exits. Once this stop begins, they defer to it.
+    if (!stopping) {
+      stopping = true;
+      stopped = await stopOwnRuns(30_000, 3);
+    } else {
+      stopped = (await handlerStop) ?? false;
+    }
+    for (const [event, fn] of listeners) proc.off(event, fn);
+  }
+  return { passed, stopped };
+}

@@ -1,0 +1,140 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { runOnRce, type RunOnRceOptions } from '../src/rce-run.js';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const TOKEN = 'tok-123-secret';
+
+/** A fake roku-rce client that records its calls. `stopFails`: how many stops answer with a failure first. */
+function fakeClient(o: { stopFails?: number; startMs?: number } = {}) {
+  const calls: string[] = [];
+  let failsLeft = o.stopFails ?? 0;
+  const client = {
+    findDevice: async () => ({ id: 7, name: 'perf' }),
+    listSnapshots: async () => [{ id: 9, name: 'ready-snap', ready: true, firmware_version_id: null }],
+    start: async () => {
+      calls.push('start');
+      await sleep(o.startMs ?? 0);
+      calls.push('started');
+      return {};
+    },
+    waitUntilReady: async () => ({ running_device: { instance_api_url: 'https://instance.test' } }),
+    instance: () => ({ fake: true }),
+    stopStartedRuns: async () => {
+      calls.push('stop');
+      if (failsLeft-- > 0) return { stopped: [], ended: [], failed: [{ runId: 1, error: 'busy' }] };
+      return { stopped: [{ runId: 1, deviceId: 7 }], ended: [], failed: [] };
+    },
+    waitUntilShutdown: async () => void calls.push('shutdown'),
+  };
+  return { calls, client };
+}
+
+/** A process stand-in: events, and `exit` recorded instead of ending the test. */
+function fakeProc() {
+  const proc = Object.assign(new EventEmitter(), { exits: [] as number[], exit: (code: number) => void proc.exits.push(code) });
+  return proc;
+}
+
+function options(over: Partial<RunOnRceOptions> = {}) {
+  const lines: string[] = [];
+  const { calls, client } = fakeClient();
+  const proc = fakeProc();
+  const opts: RunOnRceOptions = {
+    token: TOKEN,
+    devPassword: 'pw-456-secret',
+    device: 'perf',
+    snapshot: 'ready-snap',
+    maxRuntimeS: 900,
+    client: client as never,
+    proc,
+    stopRetryMs: 1,
+    log: (line) => void lines.push(line),
+    ...over,
+  };
+  return { opts, calls, proc, lines };
+}
+
+test('runOnRce hands over the instance and target, then stops the Run', async () => {
+  const { opts, calls, lines } = options();
+  let seen: unknown;
+  const r = await runOnRce(opts, async (ctx) => {
+    seen = ctx;
+    return true;
+  });
+  assert.deepEqual(r, { passed: true, stopped: true });
+  assert.deepEqual(calls, ['start', 'started', 'stop', 'shutdown']);
+  assert.deepEqual((seen as { target: unknown }).target, { instanceUrl: 'https://instance.test', token: TOKEN });
+  assert.ok(lines.every((l) => !l.includes(TOKEN) && !l.includes('pw-456-secret')));
+});
+
+test('runOnRce stops the Run when the body fails or throws', async () => {
+  const a = options();
+  assert.deepEqual(await runOnRce(a.opts, async () => false), { passed: false, stopped: true });
+  assert.ok(a.calls.includes('stop'));
+  const b = options();
+  assert.deepEqual(await runOnRce(b.opts, async () => { throw new Error('boom'); }), { passed: false, stopped: true });
+  assert.ok(b.calls.includes('stop'));
+  assert.ok(b.lines.some((l) => l.includes('boom')));
+});
+
+test('runOnRce retries a failing stop 3 times, then warns that the Run may still bill', async () => {
+  const { calls, client } = fakeClient({ stopFails: 5 });
+  const { opts, lines } = options({ client: client as never });
+  assert.deepEqual(await runOnRce(opts, async () => true), { passed: true, stopped: false });
+  assert.equal(calls.filter((c) => c === 'stop').length, 3);
+  assert.ok(lines.some((l) => /may still be billing/.test(l)));
+});
+
+test('runOnRce stops the Run on SIGTERM and exits 143', async () => {
+  const { opts, calls, proc } = options();
+  await runOnRce(opts, async () => {
+    proc.emit('SIGTERM');
+    await sleep(20);
+    return true;
+  });
+  assert.deepEqual(proc.exits, [143]);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+});
+
+test('runOnRce stops the Run on an uncaught exception, after a start in flight, and exits 1', async () => {
+  const { calls, client } = fakeClient({ startMs: 50 });
+  const { opts, proc } = options({ client: client as never });
+  const run = runOnRce(opts, async () => true);
+  await sleep(5);
+  proc.emit('uncaughtException', new Error('stray'));
+  await run;
+  await sleep(20);
+  assert.deepEqual(proc.exits, [1]);
+  assert.deepEqual(calls.slice(0, 3), ['start', 'started', 'stop']);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+});
+
+test('runOnRce stops the Run on an unhandled rejection and exits 1', async () => {
+  const { opts, calls, proc } = options();
+  await runOnRce(opts, async () => {
+    proc.emit('unhandledRejection', new Error('stray'));
+    await sleep(20);
+    return true;
+  });
+  assert.deepEqual(proc.exits, [1]);
+  assert.equal(calls.filter((c) => c === 'stop').length, 1);
+});
+
+test('runOnRce removes its listeners when it returns', async () => {
+  const { opts, proc } = options();
+  await runOnRce(opts, async () => true);
+  for (const e of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) assert.equal(proc.listenerCount(e), 0, e);
+});
+
+test('runOnRce refuses missing settings and a snapshot that is not ready, before any start', async () => {
+  for (const over of [{ token: '' }, { devPassword: '' }, { device: '' }, { snapshot: '' }, { maxRuntimeS: 0 }]) {
+    const { opts, calls } = options(over);
+    await assert.rejects(runOnRce(opts, async () => true));
+    assert.deepEqual(calls, []);
+  }
+  const { opts, calls } = options({ snapshot: 'missing' });
+  await assert.rejects(runOnRce(opts, async () => true), /missing or not ready/);
+  assert.deepEqual(calls, []);
+});

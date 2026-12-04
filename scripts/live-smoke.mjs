@@ -11,9 +11,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS } from 'roku-perf';
-import { bsprofMetrics, rrmMetrics, runFlow } from '../dist/index.js';
+import { bsprofMetrics, rrmMetrics, runFlow, runOnRce } from '../dist/index.js';
 import { fixtureZip } from './fixture-zip.mjs';
-import { runOnRce } from './rce-run.mjs';
 
 // Session JSON key for each Resource Monitor panel (session.live), from Resource Monitor 5.1.0 output.
 const PANEL_KEYS = {
@@ -45,8 +44,13 @@ async function captureProfile(options) {
   }
 }
 
+// Read and removed before zip or Resource Monitor start: roku-perf hands Resource Monitor this process's
+// environment, and it gets the token on purpose (as ROKU_CLOUD_EMULATOR_TOKEN) through the target.
+const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: device, RCE_SNAPSHOT: snapshot } = process.env;
+delete process.env.RCE_TOKEN;
+delete process.env.RCE_DEV_PASSWORD;
 const zip = fixtureZip({ profiler: true });
-await runOnRce({ maxRuntimeS: 900 }, async ({ instance, target }) => {
+const run = await runOnRce({ token, devPassword, device, snapshot, maxRuntimeS: 900, log: (l) => console.log(l) }, async ({ instance, target }) => {
   let failed = false;
   console.log('install', (await instance.install(zip, 'fixture.zip')).outcome);
 
@@ -86,3 +90,4 @@ await runOnRce({ maxRuntimeS: 900 }, async ({ instance, target }) => {
   if (!s.flushed || missing.length || rrmMissing.length) failed = true;
   return !failed;
 });
+if (!run.passed || !run.stopped) process.exitCode = 1;

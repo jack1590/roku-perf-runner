@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- The `roku-perf-runner compare` CLI for CI steps: one Cloud Device Run, `compareBuilds`, the report files and the job summary; exit codes 0 pass, 1 fail, 2 could not compare.
+- `runOnRce`: one Cloud Device Run that is always stopped, also on SIGINT/SIGTERM, an uncaught exception or an unhandled rejection. `roku-rce` is a runtime dependency now.
 - `reportOnly` in `buildReport` and `compareBuilds`: metrics shown with their change and a reason but no verdict; still owed. `compareBuilds` defaults to `RCE_REPORT_ONLY` (texture, which grows about 2.2 MB with every repeat on a Cloud Device).
 - `compareBuilds`: compares two channel zips on one device over N repeats (ABBA): a profile of the flow on a profiler install, and a Resource Monitor session with the flow looping on an install without the profiler, then the report. Options `deadlineMs` and `onRepeat` keep a long comparison within a Run's cap and keep what it measured. Each install first deletes the old dev channel when the device can, and a build and repeat whose launch stalls is tried once more. Also `channelVariants` (caps set by `ZipLimits`: zip size, unzipped size, entries) and `sceneRootCount`.
 - `npm run live:compare -- aa|ab` and the `mode` input of the live workflow: an A/A and an A/B comparison on a Cloud Device.
@@ -14,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The live smoke also captures a Resource Monitor session on Linux (roku-perf 0.3.1) and fails if either reader gives fewer metrics than the fixture channel should.
 
 ### Fixed
+- `channelVariants` refuses two entries that would get the same name; such a zip used to install with one of them silently lost. Error messages escape control characters in names.
 - `channelVariants` keeps entry names: a UTF-8 name without the zip's UTF-8 flag (as `zip` writes on Unix) was renamed in the installed channel (`café.png` became `cafÃ©.png`). A name that isn't UTF-8 at all is now refused.
 - `channelVariants`: the unzipped-size cap counts each entry's larger size (a stored entry could slip past it), entries are capped at 10000, an entry whose content doesn't match its header's CRC-32 is refused (fflate would cut it short; names are read as fflate reads them, and zip64 zips work), a partial `limits` keeps the other defaults, and manifest bytes that aren't UTF-8 survive.
 - `compareBuilds`: before retrying a stalled launch, the deadline check assumes a whole build and repeat; the longest build and repeat counts only tries that worked.

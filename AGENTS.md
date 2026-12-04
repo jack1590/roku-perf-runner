@@ -21,8 +21,10 @@ src/
   metrics.ts      bsprofMetrics(), rrmMetrics(), rrmPanelCounts(): compare() samples from a .bsprof or an RRM session
   report.ts       buildReport(), reportMarkdown(): the verdict over repeats of two builds
   compare.ts      compareBuilds(): drives one device through both builds' repeats; channelVariants()
+  rce-run.ts      runOnRce(): one Cloud Device Run, always stopped (signals, uncaught errors)
+  cli.ts, bin.ts  the roku-perf-runner compare CLI (exit 0 pass, 1 fail, 2 could not compare)
 test/             node:test suites; fixtures/channel is a minimal dev channel for live runs
-scripts/          rce-run.mjs: one RCE Run that always stops; fixture-zip.mjs; live-smoke.mjs and live-compare.mjs (aa|ab) use both
+scripts/          fixture-zip.mjs; live-smoke.mjs (runOnRce) and live-compare.mjs (aa|ab, through the CLI)
 docs/             ROADMAP.md, superpowers/plans/
 ```
 
