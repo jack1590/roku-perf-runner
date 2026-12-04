@@ -155,17 +155,12 @@ export function rrmMetrics(buf: Buffer, window?: SampleWindow): Metrics {
   return out;
 }
 
-// The series that stands for each panel when counting samples.
-const PANEL_SERIES: Readonly<Record<string, readonly [string, (s: Sample) => unknown]>> = {
-  memory: ['channel_system_memory_usage', (s) => s.used],
-  graphics_memory: ['channel_graphics_memory_usage', (s) => s.texture],
-  cpu: ['channel_cpu_usage', (s) => s.total],
-  scenegraph_nodes: ['channel_graph_metrics', (s) => s.total_nodes],
-  frame_rate: ['graphics_rendering_frame_rate', (s) => s.fps],
-  registry_usage: ['registry_usage', (s) => s.used],
-  sgrendezvous: ['sgrendezvous', (s) => s.count],
-  object_byte_count: ['bs_objects', (s) => groupSum(s, 'objects_count')],
-};
+// The series that stands for each panel when counting samples: the panel's first row in RRM_SERIES.
+const PANEL_SERIES: Readonly<Record<string, readonly [string, (s: Sample) => unknown]>> = (() => {
+  const out: Record<string, readonly [string, (s: Sample) => unknown]> = {};
+  for (const [panel, , key, pick] of RRM_SERIES) out[panel] ??= [key, pick];
+  return out;
+})();
 
 /**
  * How many samples with a value each Resource Monitor panel has, inside `window` if given. A panel

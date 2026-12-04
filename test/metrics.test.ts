@@ -184,3 +184,9 @@ test('rrmPanelCounts on a cut-short file gives all zeros; an over-long series co
   assert.equal(c.cpu, 0);
   assert.equal(c.memory, 1);
 });
+
+test('rrmPanelCounts counts the same series rrmMetrics reads first for each panel', () => {
+  // memory is counted from `used`: a session with only `anon` values gives no `used` count.
+  const c = rrmPanelCounts(session({ channel_system_memory_usage: [{ used: null, anon: 5 }, { used: 7, anon: 6 }] }));
+  assert.equal(c.memory, 1);
+});

@@ -70,14 +70,18 @@ export function buildReport(input: ReportInput): Report {
   const missing = new Set<string>();
   for (const n of names) if (!all.every((r) => Object.hasOwn(r.metrics, n))) missing.add(n);
 
-  // Every Resource Monitor metric needs samples in the flow window in every repeat; no count is 0.
+  // A panel in play (counted, or one of its metrics given) owes all its metrics, each with samples
+  // in the flow window in every repeat. No count is 0.
   const panels: Report['panels'] = {};
   for (const [panel, metrics] of Object.entries(RRM_PANEL_METRICS)) {
-    const used = metrics.filter((m) => names.has(m));
-    if (!used.length && !all.some((r) => r.panelCounts && Object.hasOwn(r.panelCounts, panel))) continue;
+    if (!metrics.some((m) => names.has(m)) && !all.some((r) => r.panelCounts && Object.hasOwn(r.panelCounts, panel))) continue;
     const counts = (rs: RepeatResult[]) => rs.map((r) => (r.panelCounts && Object.hasOwn(r.panelCounts, panel) ? r.panelCounts[panel] : 0));
     panels[panel] = { base: counts(base), head: counts(head) };
-    if ([...panels[panel].base, ...panels[panel].head].includes(0)) for (const m of metrics) missing.add(m);
+    const empty = [...panels[panel].base, ...panels[panel].head].includes(0);
+    for (const m of metrics) {
+      names.add(m);
+      if (empty || !all.every((r) => Object.hasOwn(r.metrics, m))) missing.add(m);
+    }
   }
 
   const samples = (rs: RepeatResult[]): Samples => {
@@ -97,8 +101,10 @@ export function buildReport(input: ReportInput): Report {
   };
 }
 
-// Three decimals for ordinary numbers; three significant digits below 1, so small means don't print as 0.
-const num = (n: number) => String(Math.abs(n) >= 1 || n === 0 ? Math.round(n * 1000) / 1000 : Number(n.toPrecision(3)));
+// Three decimals for ordinary numbers; three significant digits below 1, so small means don't print
+// as 0; huge numbers as they are, since rounding them overflows to Infinity.
+const num = (n: number) =>
+  String(Math.abs(n) >= 1e12 ? n : Math.abs(n) >= 1 || n === 0 ? Math.round(n * 1000) / 1000 : Number(n.toPrecision(3)));
 const delta = (d: number) => (d === Infinity ? '+∞' : d === -Infinity ? '-∞' : `${d > 0 ? '+' : ''}${d.toFixed(2)}`);
 
 /** The report as Markdown, for a CI summary or a PR comment. Worse rows come first. */

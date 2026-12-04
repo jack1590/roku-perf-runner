@@ -4,7 +4,7 @@ import { buildReport, reportMarkdown, type RepeatResult } from '../src/report.js
 import { RRM_PANEL_METRICS } from '../src/metrics.js';
 import { RunnerError } from '../src/errors.js';
 
-const full = { memory: 10, cpu: 10 };
+const full = { cpu: 10 };
 const rep = (metrics: Record<string, number>, panelCounts?: Record<string, number>): RepeatResult => ({ metrics, panelCounts });
 
 test('RRM_PANEL_METRICS maps each panel to the metric names rrmMetrics gives for it', () => {
@@ -15,13 +15,13 @@ test('RRM_PANEL_METRICS maps each panel to the metric names rrmMetrics gives for
 
 test('buildReport: the same numbers on both builds pass, every row same', () => {
   const r = buildReport({
-    base: [rep({ bsprof_cpu_us: 100, rrm_cpu_pct_peak: 5 }, full), rep({ bsprof_cpu_us: 102, rrm_cpu_pct_peak: 5 }, full)],
-    head: [rep({ bsprof_cpu_us: 101, rrm_cpu_pct_peak: 5 }, full), rep({ bsprof_cpu_us: 100, rrm_cpu_pct_peak: 5 }, full)],
+    base: [rep({ bsprof_cpu_us: 100, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5 }, full), rep({ bsprof_cpu_us: 102, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5 }, full)],
+    head: [rep({ bsprof_cpu_us: 101, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5 }, full), rep({ bsprof_cpu_us: 100, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5 }, full)],
     thresholdPct: 5,
     rceMinutes: 7.5,
   });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.rows.map((x) => x.verdict), ['same', 'same']);
+  assert.deepEqual(r.rows.map((x) => x.verdict), ['same', 'same', 'same']);
   assert.deepEqual(r.missing, []);
   assert.deepEqual(r.repeats, { base: 2, head: 2 });
   assert.deepEqual(r.panels.cpu, { base: [10, 10], head: [10, 10] });
@@ -51,19 +51,19 @@ test('buildReport: a metric absent from any repeat is missing and fails', () => 
 
 test('buildReport: a panel with no samples in one repeat drops its metrics on both builds', () => {
   const r = buildReport({
-    base: [rep({ rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_memory_anon_bytes_peak: 9 }, { cpu: 12, memory: 12 })],
-    head: [rep({ rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_memory_anon_bytes_peak: 9 }, { cpu: 0, memory: 12 })],
+    base: [rep({ rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_registry_bytes_peak: 9 }, { cpu: 12, registry_usage: 2 })],
+    head: [rep({ rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_registry_bytes_peak: 9 }, { cpu: 0, registry_usage: 2 })],
     thresholdPct: 5,
   });
-  assert.deepEqual(r.rows.map((x) => x.metric), ['rrm_memory_anon_bytes_peak']);
+  assert.deepEqual(r.rows.map((x) => x.metric), ['rrm_registry_bytes_peak']);
   assert.deepEqual(r.missing, ['rrm_cpu_pct_median', 'rrm_cpu_pct_peak']);
   assert.equal(r.ok, false);
 });
 
 test('buildReport: a panel empty on both builds is still listed as missing', () => {
   const r = buildReport({
-    base: [rep({ x: 1 }, { cpu: 3, frame_rate: 0 })],
-    head: [rep({ x: 1 }, { cpu: 3, frame_rate: 0 })],
+    base: [rep({ x: 1 }, { frame_rate: 0 })],
+    head: [rep({ x: 1 }, { frame_rate: 0 })],
     thresholdPct: 5,
   });
   assert.deepEqual(r.missing, ['rrm_fps_median']);
@@ -86,8 +86,8 @@ test('buildReport refuses no repeats, a bad threshold and bad entries', () => {
 test('reportMarkdown: verdict line, worse rows first, missing, panel counts, minutes', () => {
   const md = reportMarkdown(
     buildReport({
-      base: [rep({ bsprof_cpu_us: 100, rrm_cpu_pct_peak: 5, rrm_fps_median: 60 }, { cpu: 12, frame_rate: 0 })],
-      head: [rep({ bsprof_cpu_us: 150, rrm_cpu_pct_peak: 5, rrm_fps_median: 60 }, { cpu: 11, frame_rate: 0 })],
+      base: [rep({ bsprof_cpu_us: 100, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_fps_median: 60 }, { cpu: 12, frame_rate: 0 })],
+      head: [rep({ bsprof_cpu_us: 150, rrm_cpu_pct_median: 4, rrm_cpu_pct_peak: 5, rrm_fps_median: 60 }, { cpu: 11, frame_rate: 0 })],
       thresholdPct: 5,
       rceMinutes: 6.25,
     }),
@@ -143,4 +143,16 @@ test('buildReport refuses unknown panels and names that would break the report',
 test('reportMarkdown keeps small means readable', () => {
   const md = reportMarkdown(buildReport({ base: [rep({ m: 0.0002 })], head: [rep({ m: 0.0004 })], thresholdPct: 5 }));
   assert.match(md, /\| m \| 0\.0002 \| 0\.0004 \| \+100\.00 \| worse \|/);
+});
+
+test('buildReport: a counted panel owes all its metrics; one no repeat has is missing', () => {
+  const m = { rrm_memory_used_bytes_median: 5, rrm_memory_used_bytes_peak: 6 };
+  const r = buildReport({ base: [rep(m, { memory: 5 })], head: [rep(m, { memory: 5 })], thresholdPct: 5 });
+  assert.deepEqual(r.missing, ['rrm_memory_anon_bytes_peak']);
+  assert.equal(r.ok, false);
+});
+
+test('reportMarkdown prints huge finite values, not Infinity', () => {
+  const md = reportMarkdown(buildReport({ base: [rep({ m: 1e308 })], head: [rep({ m: 1e308 })], thresholdPct: 5 }));
+  assert.match(md, /\| m \| 1e\+308 \| 1e\+308 \|/);
 });
