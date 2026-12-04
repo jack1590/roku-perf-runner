@@ -17,7 +17,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 - **Runs finish and clean up:** the live smoke run completes its flows and captures, and the Cloud Device is `shutdown` afterwards, also when a step fails.
 - **Captures are complete:** a profiler capture ends with `endedBy: 'device'`; a Resource Monitor session has `flushed: true`.
-- **Captures cover the flow:** a metric only counts if its samples were taken while the flow ran. The report gives each Resource Monitor panel's sample count inside the flow window, and a panel with none is `missing`, not compared.
+- **Captures cover the flow:** a metric only counts if its samples were taken while the flow ran. The report lists every Resource Monitor panel with its sample count inside the flow window, for each build. A panel with none is marked `missing` there and not compared, even when both builds lack it.
 - **Verdicts are stable:** comparing a build with itself (A/A) reports every metric as `same`. The noise band per metric comes from CI runs, never from a local run.
 - **Cost stays bounded:** every Run has a `maxRuntime` cap, and the live smoke uses one Run.
 
@@ -30,7 +30,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 ### M1 — Compare two builds
 - **Goal:** one call compares build A and build B and writes a report.
-- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it. The report states the RCE minutes the comparison used, and an A/B comparison with the default repeats fits in one Run's `maxRuntime`.
+- **Done when:** an A/A run on CI gives `same` for every metric, and an A/B run with a known slowdown flags it. The report states the RCE minutes the comparison used, and an A/B comparison with the default repeats fits in one Run's `maxRuntime`. The A/A report shows a non-zero in-window sample count for every Resource Monitor panel.
 - **Steps:** 1a metrics from `.bsprof` (bsprof-cli) and Resource Monitor sessions; 1b Resource Monitor capture on Linux CI (roku-perf 0.3.0); 1c `compareBuilds()` with N repeats, JSON + Markdown report, thresholds and exit code; the flow keeps running for the whole Resource Monitor session (about 60 s, some panels first report about 50 s in), or samples outside the flow window are dropped; 1d CLI for CI steps.
 
 ### M2 — First consumer
