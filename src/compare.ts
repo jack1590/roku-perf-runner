@@ -40,7 +40,10 @@ export interface CompareBuildsOptions {
   thresholdPct?: number;
   /** Default `dev`. */
   channelId?: string;
-  /** Profile length; the flow must end before the capture does, or `profile_too_short` is thrown. Default 30. */
+  /**
+   * Profile length. Default 30. A flow that alone takes longer throws `bad_input`; a scene too late for
+   * the flow to end inside the profile throws `profile_too_short` (after one more try).
+   */
   profileSeconds?: number;
   /** Resource Monitor length asked for; the file holds about 60 s whatever this is. Default 20. */
   rrmSeconds?: number;
@@ -120,8 +123,8 @@ const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n 
  * profiler install, then a Resource Monitor session on the plain install with the flow looping
  * throughout. Resource Monitor metrics come only from samples taken while the flow looped; profiler
  * totals cover the whole capture (channel start, the flow, the idle tail and the Home that ends it).
- * Throws `flow_failed`, `scene_timeout`, `profile_too_short` or `out_of_time`; capture and device
- * errors pass through.
+ * Throws `bad_input`, `flow_failed`, `scene_timeout`, `profile_too_short` or `out_of_time`; capture
+ * and device errors pass through.
  */
 export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: Report; repeats: RepeatRecord[] }> {
   const repeats = o.repeats ?? 3;
