@@ -104,7 +104,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       repeats: whole(values.repeats, 'repeats', 3, 1, 10),
       threshold,
       profileSeconds: whole(values['profile-seconds'], 'profile-seconds', 30, 1, 600),
-      // 10: one repeat of both builds (about 4 min), the boot, and the 2 min margin before the cap.
+      // The range floor; the real minimum for the given profile is the check below (about 11 min by default).
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
     // At least one repeat of both builds must fit the Run: about 2 min to boot, 1 min to warm up, two

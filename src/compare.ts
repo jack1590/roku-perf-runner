@@ -154,9 +154,12 @@ function centralEntries(zip: Buffer): Map<string, CentralEntry> | undefined {
 
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
- * session with its wait for a flush (up to 60 s after `rrmSeconds`), and 60 s for two installs and
- * two launches. The CLI sizes its minimum Run with it, and `compareBuilds` checks it after the warm-up.
+ * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
+ * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` checks it after the warm-up.
  */
+/** Most a Resource Monitor session waits for its file after `rrmSeconds` (roku-perf's flush timeout). */
+const FLUSH_WAIT_S = 75;
+
 export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
   return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
 }
@@ -369,18 +372,20 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const records: RepeatRecord[] = [];
   let longestMs = 0;
   // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): two scene
-  // waits, the profile, the Resource Monitor session with its wait for a flush (up to 75 s after
-  // `rrmSeconds`), and 120 s for two installs, two launches, 503 retries and polling.
-  const fullTryMs = (profileSeconds + rrmSeconds + 75 + 120) * 1000 + 2 * sceneTimeoutMs;
+  // waits, the profile, the Resource Monitor session with its longest flush wait (`FLUSH_WAIT_S`), and
+  // 120 s for two installs, two launches, 503 retries and polling.
+  const fullTryMs = (profileSeconds + rrmSeconds + FLUSH_WAIT_S + 120) * 1000 + 2 * sceneTimeoutMs;
   // A Cloud Device just booted sometimes runs no BrightScript on its first launches (live runs
   // 47384032816 and 47409287084): warm it up once, without the profiler, before measuring anything.
+  const leavesTooLittle = () => o.deadlineMs !== undefined && now() + typicalTryMs(profileSeconds, rrmSeconds) > o.deadlineMs;
   if (warmUpMs > 0) {
+    if (leavesTooLittle()) throw new RunnerError('out_of_time', 'a build and repeat no longer fits before the deadline');
     await install(variants.base.plain, 'warm-up.zip');
     await run(launch);
     const tookMs = await waitForScene(warmUpMs);
     log('warm-up', { seconds: Math.round(tookMs / 1000) });
     // A slow warm-up must not leave the first repeat too little time: it would only end cut off.
-    if (o.deadlineMs !== undefined && now() + typicalTryMs(profileSeconds, rrmSeconds) > o.deadlineMs) {
+    if (leavesTooLittle()) {
       throw new RunnerError('out_of_time', `the warm-up took ${Math.round(tookMs / 1000)} s and a whole build and repeat no longer fits before the deadline`);
     }
   }
