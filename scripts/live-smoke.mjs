@@ -31,6 +31,10 @@ const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: deviceRef, 
 if (!token || !devPassword || !deviceRef || !snapshotName) {
   throw new Error('Set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT.');
 }
+// roku-perf starts Resource Monitor with this process's environment. It gets the token on purpose
+// (as ROKU_CLOUD_EMULATOR_TOKEN); nothing else it starts needs either secret.
+delete process.env.RCE_TOKEN;
+delete process.env.RCE_DEV_PASSWORD;
 const out = process.env.OUT ?? 'out';
 
 /** The fixture channel as a zip, with the profiler streaming to the network. */
