@@ -83,12 +83,12 @@ export const RRM_PANEL_METRICS: Readonly<Record<string, readonly string[]>> = ((
 })();
 
 /** Epoch milliseconds, both ends inclusive: only samples whose `timestamp` falls inside count. */
-export interface Window {
+export interface SampleWindow {
   fromMs: number;
   toMs: number;
 }
 
-function checkWindow(w: Window | undefined): void {
+function checkWindow(w: SampleWindow | undefined): void {
   if (w !== undefined && !(Number.isFinite(w?.fromMs) && Number.isFinite(w?.toMs) && w.fromMs <= w.toMs)) {
     throw new RunnerError('bad_input', 'window needs finite fromMs <= toMs');
   }
@@ -105,7 +105,7 @@ function parseLive(buf: Buffer): Record<string, unknown> | undefined {
 }
 
 /** The values of one series inside the window; `undefined` when the series is missing, too long or broken. */
-function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Sample) => unknown, w: Window | undefined): number[] | undefined {
+function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Sample) => unknown, w: SampleWindow | undefined): number[] | undefined {
   const series = Object.hasOwn(live, key) ? live[key] : undefined;
   if (!Array.isArray(series) || series.length > MAX_SAMPLES) return undefined;
   const values: number[] = [];
@@ -125,15 +125,15 @@ function seriesValues(live: Record<string, unknown>, key: string, pick: (s: Samp
 }
 
 /**
- * Median, peak or total per panel of a Roku Resource Monitor session file, optionally only from the
- * samples inside `window`. Samples with no value (the panel reports `null` while idle) are left out.
- * A series that is missing, not an array, too long, or holds a sample inside the window with a value
- * that is not a number is skipped, so `compare()` lists its metrics as missing. Samples outside the
- * window are not read. Frame rate counts only samples
- * that rendered frames (0 if none did). Without a window, every stat covers the whole file
- * (about 60 s: headless Resource Monitor saves on a 60 s timer).
+ * Median, peak or mean per sample for each panel of a Roku Resource Monitor session file, optionally
+ * only from the samples inside `window`. Samples with no value (the panel reports `null` while idle)
+ * are left out, and samples outside the window are not read. A series that is missing, not an array,
+ * too long, or holds a sample in the window whose value is not a number is skipped, so `compare()`
+ * lists its metrics as missing. Frame rate counts only samples that rendered frames (0 if none did).
+ * Without a window, every stat covers the whole file (about 60 s: headless Resource Monitor saves on
+ * a 60 s timer).
  */
-export function rrmMetrics(buf: Buffer, window?: Window): Metrics {
+export function rrmMetrics(buf: Buffer, window?: SampleWindow): Metrics {
   checkWindow(window);
   const live = parseLive(buf);
   if (!live) return {};
@@ -148,7 +148,7 @@ export function rrmMetrics(buf: Buffer, window?: Window): Metrics {
         : stat === 'peak' ? values.reduce((a, b) => Math.max(a, b))
         : values.reduce((a, b) => a + b, 0) / values.length;
       const metric = metricName(name, stat);
-      // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.
+      // Huge finite samples can still overflow a mean or a median to Infinity, which compare() refuses.
       if (Number.isFinite(v)) out[metric] = v;
     }
   }
@@ -171,7 +171,7 @@ const PANEL_SERIES: Readonly<Record<string, readonly [string, (s: Sample) => unk
  * How many samples with a value each Resource Monitor panel has, inside `window` if given. A panel
  * that is missing or broken counts 0. Pass the counts to `buildReport` with the metrics.
  */
-export function rrmPanelCounts(buf: Buffer, window?: Window): Record<string, number> {
+export function rrmPanelCounts(buf: Buffer, window?: SampleWindow): Record<string, number> {
   checkWindow(window);
   const live = parseLive(buf);
   const out: Record<string, number> = {};

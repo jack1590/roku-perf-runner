@@ -177,3 +177,10 @@ test('RRM_PANEL_METRICS lists exactly what rrmMetrics gives, and rrmPanelCounts 
   assert.deepEqual(Object.keys(rrmMetrics(rrm)).sort(), Object.values(RRM_PANEL_METRICS).flat().sort());
   assert.deepEqual(Object.keys(rrmPanelCounts(rrm)).sort(), Object.keys(RRM_PANEL_METRICS).sort());
 });
+
+test('rrmPanelCounts on a cut-short file gives all zeros; an over-long series counts 0', () => {
+  assert.deepEqual(Object.values(rrmPanelCounts(rrm.subarray(0, rrm.length - 10))), [0, 0, 0, 0, 0, 0, 0, 0]);
+  const c = rrmPanelCounts(session({ channel_cpu_usage: Array.from({ length: 86_401 }, () => ({ total: 1 })), channel_system_memory_usage: [{ used: 1 }] }));
+  assert.equal(c.cpu, 0);
+  assert.equal(c.memory, 1);
+});

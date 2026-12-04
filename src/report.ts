@@ -97,7 +97,8 @@ export function buildReport(input: ReportInput): Report {
   };
 }
 
-const num = (n: number) => String(Math.round(n * 1000) / 1000);
+// Three decimals for ordinary numbers; three significant digits below 1, so small means don't print as 0.
+const num = (n: number) => String(Math.abs(n) >= 1 || n === 0 ? Math.round(n * 1000) / 1000 : Number(n.toPrecision(3)));
 const delta = (d: number) => (d === Infinity ? '+∞' : d === -Infinity ? '-∞' : `${d > 0 ? '+' : ''}${d.toFixed(2)}`);
 
 /** The report as Markdown, for a CI summary or a PR comment. Worse rows come first. */

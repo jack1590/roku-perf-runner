@@ -139,3 +139,8 @@ test('buildReport refuses unknown panels and names that would break the report',
     assert.throws(() => buildReport(bad as never), (e) => e instanceof RunnerError && e.code === 'bad_input');
   }
 });
+
+test('reportMarkdown keeps small means readable', () => {
+  const md = reportMarkdown(buildReport({ base: [rep({ m: 0.0002 })], head: [rep({ m: 0.0004 })], thresholdPct: 5 }));
+  assert.match(md, /\| m \| 0\.0002 \| 0\.0004 \| \+100\.00 \| worse \|/);
+});
