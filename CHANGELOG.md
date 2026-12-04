@@ -6,7 +6,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - `bsprofMetrics`: CPU time, calls and memory totals from a `.bsprof`, as `compare()` input. A file that is not a complete profile gives `{}`.
-- `rrmMetrics`: median, peak or total per panel of a Resource Monitor session (memory, CPU, texture memory, nodes, frame rate, registry, rendezvous, BrightScript objects). A broken panel gives no metrics; the others stay.
+- `rrmMetrics`: median, peak or total per panel of a Resource Monitor session (memory, CPU, texture memory, nodes, frame rate, registry, rendezvous, BrightScript objects). A broken panel gives no metrics; the others stay. Frame rate leaves out samples of 0.
+- The live smoke fails when `bsprofMetrics` or `rrmMetrics` gives fewer metrics than the fixture channel should.
+
+### Changed
+- `compare` takes `higherIsBetter` as a `readonly string[]`.
 - `HIGHER_IS_BETTER`: the metrics where bigger is better (frame rate), for `compare()`.
 - The live smoke also captures a Resource Monitor session with every panel on Linux (roku-perf 0.3.1) and checks that it flushed.
 

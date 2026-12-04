@@ -18,7 +18,7 @@ export interface CompareOptions {
   /** A change of at most this many percent counts as `same`. */
   thresholdPct: number;
   /** Metrics where a bigger number is better (fps). Every other metric: smaller is better. */
-  higherIsBetter?: string[];
+  higherIsBetter?: readonly string[];
 }
 
 export function median(xs: number[]): number {

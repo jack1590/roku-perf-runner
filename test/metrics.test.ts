@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bsprofMetrics, rrmMetrics, HIGHER_IS_BETTER } from '../src/metrics.js';
+import { compare } from '../src/stats.js';
 
 // A real profile: the fixture channel on an RCE Cloud Device, from the M0 live smoke (run 47229345768).
 const real = readFileSync(new URL('../../test/fixtures/smoke.bsprof', import.meta.url));
@@ -54,7 +55,7 @@ test('rrmMetrics reads the median and peak of each panel', () => {
     rrm_texture_bytes_peak: 19869696,
     rrm_nodes_peak: 3,
     rrm_nodes_bytes_peak: 11944,
-    rrm_fps_median: 0,
+    rrm_fps_median: 10.154992,
     rrm_registry_bytes_peak: 32768,
     rrm_rendezvous_count: 1,
     rrm_rendezvous_time: 155,
@@ -97,4 +98,31 @@ test('HIGHER_IS_BETTER names only metrics that rrmMetrics or bsprofMetrics give'
   const names = new Set([...Object.keys(rrmMetrics(rrm)), ...Object.keys(bsprofMetrics(real))]);
   assert.deepEqual([...HIGHER_IS_BETTER], ['rrm_fps_median']);
   for (const k of HIGHER_IS_BETTER) assert.ok(names.has(k), k);
+});
+
+// A small session built by hand, where median, peak and total all differ.
+const session = (live: Record<string, unknown>) => Buffer.from(JSON.stringify({ session: { live } }));
+
+test('rrmMetrics: medians leave out empty and 0 fps samples; totals add up, peaks take the largest', () => {
+  const m = rrmMetrics(session({
+    graphics_rendering_frame_rate: [{ fps: null }, { fps: 0 }, { fps: null }, { fps: 30 }, { fps: 50 }, { fps: 60 }],
+    channel_cpu_usage: [{ total: null }, { total: 1 }, { total: 9 }, { total: 2 }],
+    sgrendezvous: [{ count: 2, total_time: 10 }, { count: 0, total_time: 0 }, { count: 3, total_time: 5 }],
+  }));
+  assert.deepEqual(m, { rrm_fps_median: 50, rrm_cpu_pct_median: 2, rrm_cpu_pct_peak: 9, rrm_rendezvous_count: 5, rrm_rendezvous_time: 15 });
+});
+
+test('rrmMetrics: a sample that is an array, or groups that are not an array, make the panel bad', () => {
+  assert.deepEqual(rrmMetrics(session({ channel_cpu_usage: [{ total: 1 }, [5]] })), {});
+  assert.deepEqual(rrmMetrics(session({ bs_objects: [{ groups: [] }, { groups: 'x' }] })), {});
+});
+
+test('two rrmMetrics results go through compare, with HIGHER_IS_BETTER for frame rate', () => {
+  const base = { rrm_fps_median: [60, 60, 60], rrm_memory_used_bytes_peak: [100, 100, 100] };
+  const head = { rrm_fps_median: [40, 40, 40], rrm_memory_used_bytes_peak: [100, 100, 100] };
+  const { rows } = compare(base, head, { thresholdPct: 5, higherIsBetter: HIGHER_IS_BETTER });
+  assert.deepEqual(rows.map((r) => [r.metric, r.verdict]), [['rrm_fps_median', 'worse'], ['rrm_memory_used_bytes_peak', 'same']]);
+  const one = rrmMetrics(rrm);
+  const samples = Object.fromEntries(Object.entries(one).map(([k, v]) => [k, [v]]));
+  assert.ok(compare(samples, samples, { thresholdPct: 5, higherIsBetter: HIGHER_IS_BETTER }).rows.every((r) => r.verdict === 'same'));
 });

@@ -39,7 +39,7 @@ type Sample = Record<string, unknown>;
 type Stat = 'median' | 'peak' | 'sum';
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const groupSum = (s: Sample, field: string): number | undefined => {
-  if (!Array.isArray(s.groups)) return undefined;
+  if (!Array.isArray(s.groups)) return NaN;
   let total = 0;
   for (const g of s.groups) {
     const v = num(g?.[field]);
@@ -58,7 +58,8 @@ const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown
   ['rrm_texture_bytes', 'channel_graphics_memory_usage', (s) => s.texture, ['peak']],
   ['rrm_nodes', 'channel_graph_metrics', (s) => s.total_nodes, ['peak']],
   ['rrm_nodes_bytes', 'channel_graph_metrics', (s) => s.total_memory, ['peak']],
-  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => s.fps, ['median']],
+  // A still screen renders 0 frames; those samples say nothing about how smooth rendering is.
+  ['rrm_fps', 'graphics_rendering_frame_rate', (s) => (s.fps === 0 ? null : s.fps), ['median']],
   ['rrm_registry_bytes', 'registry_usage', (s) => s.used, ['peak']],
   ['rrm_rendezvous_count', 'sgrendezvous', (s) => s.count, ['sum']],
   ['rrm_rendezvous_time', 'sgrendezvous', (s) => s.total_time, ['sum']],
@@ -70,7 +71,8 @@ const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown
  * Median, peak or total per panel of a Roku Resource Monitor session file. Samples with no value
  * (the panel reports `null` while idle) are left out. A series that is missing, not an array, too
  * long, or holds a sample with a value that is not a number is skipped, so `compare()` lists its
- * metrics as missing. Medians cover the whole session, including any time before the app's scene.
+ * metrics as missing. Frame rate counts only samples that rendered frames. Medians and totals cover
+ * the whole file (about 60 s: headless Resource Monitor saves on a 60 s timer).
  */
 export function rrmMetrics(buf: Buffer): Metrics {
   let live: unknown;
@@ -88,7 +90,7 @@ export function rrmMetrics(buf: Buffer): Metrics {
     const values: number[] = [];
     let bad = false;
     for (const s of series) {
-      const raw = typeof s === 'object' && s !== null ? pick(s as Sample) : 'bad';
+      const raw = typeof s === 'object' && s !== null && !Array.isArray(s) ? pick(s as Sample) : 'bad';
       if (raw === null || raw === undefined) continue;
       const v = num(raw);
       if (v === undefined) { bad = true; break; }
