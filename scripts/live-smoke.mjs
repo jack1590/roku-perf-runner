@@ -121,7 +121,7 @@ try {
   console.log('flow', JSON.stringify(browse));
   if (!browse.ok) failed = true;
   const b = await capture;
-  console.log('bsprof', b);
+  console.log('bsprof', JSON.stringify({ path: b.path, bytes: b.bytes, endedBy: b.endedBy, homeStatus: b.homeStatus }));
   if (b.endedBy !== 'device' || b.bytes === 0) failed = true;
 
   // The profile ended with Home: start the channel again for the Resource Monitor session.
@@ -136,7 +136,7 @@ try {
   const s = await rrm;
   const live = JSON.parse(readFileSync(s.path, 'utf8')).session?.live ?? {};
   const missing = RRM_PANELS.filter((p) => !(live[PANEL_KEYS[p]]?.length > 0));
-  console.log('rrm', JSON.stringify({ ...s, panelsMissing: missing }));
+  console.log('rrm', JSON.stringify({ path: s.path, bytes: s.bytes, flushed: s.flushed, panelsMissing: missing }));
   if (!s.flushed || missing.length) failed = true;
 } catch (e) {
   console.error(e);

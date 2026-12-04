@@ -72,7 +72,7 @@ Each metric's median is compared. A change within `thresholdPct` (inclusive) is 
 
 ## Live smoke
 
-`npm run live` starts one billed RCE Run (at most 15 min), sideloads `test/fixtures/channel` with the profiler on, runs a short flow, captures a 15 s profile, and always stops the Run it started. It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
+`npm run live` starts one billed RCE Run (at most 15 min). It sideloads `test/fixtures/channel` with the profiler on, and runs a short flow while capturing a 15 s profile. Then it starts the channel again and captures a 20 s Resource Monitor session with every panel, and checks that the session flushed and every panel has samples. It always stops the Run it started. Resource Monitor must be installed at `/opt/roku-resource-monitor` on Linux (`live.yml` installs a pinned 5.1.0). It needs `RCE_TOKEN`, `RCE_DEV_PASSWORD`, `RCE_DEVICE` and `RCE_SNAPSHOT`. The Snapshot needs Network access set to Permissive (ECP answers 403 in Limited mode) and developer mode on.
 
 In GitHub it runs only by hand: the `Live smoke (RCE)` workflow from the Actions tab, or the `run-live` label on a PR. It uses the `RCE_TOKEN` and `RCE_DEV_PASSWORD` secrets and the `RCE_DEVICE` and `RCE_SNAPSHOT` variables.
 
