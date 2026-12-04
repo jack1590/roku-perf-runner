@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- `rrmMetrics(buf, window)` and `rrmPanelCounts`: Resource Monitor metrics from the samples taken while the flow ran, and each panel's sample count in that window.
+- `rrmMetrics(buf, window)` and `rrmPanelCounts`: Resource Monitor metrics from the samples taken while the flow ran, and each panel's sample count in that window. `RRM_PANEL_METRICS` lists the metrics of each panel.
 - `buildReport` and `reportMarkdown`: compare the repeats of two builds; a metric that is worse, missing from any repeat or panel window, or `expected` and absent fails the report, and so does a report that compared nothing.
 - `bsprofMetrics` and `rrmMetrics`: `compare()` samples from a `.bsprof` (CPU, calls, memory totals) and from a Resource Monitor session (median, peak or mean per sample per panel; a broken panel gives no metrics), plus `HIGHER_IS_BETTER` (frame rate).
 - The live smoke also captures a Resource Monitor session on Linux (roku-perf 0.3.1) and fails if either reader gives fewer metrics than the fixture channel should.

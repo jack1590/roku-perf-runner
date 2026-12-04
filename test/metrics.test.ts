@@ -100,7 +100,7 @@ test('HIGHER_IS_BETTER names only metrics that rrmMetrics or bsprofMetrics give'
   for (const k of HIGHER_IS_BETTER) assert.ok(names.has(k), k);
 });
 
-// A small session built by hand, where median, peak and total all differ.
+// A small session built by hand, where median, peak and mean all differ.
 const session = (live: Record<string, unknown>) => Buffer.from(JSON.stringify({ session: { live } }));
 
 test('rrmMetrics: medians leave out empty and 0 fps samples; means are per sample, peaks take the largest', () => {
