@@ -288,7 +288,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     let last = 'no answer';
     for (;;) {
       const roots = sceneRootCount(await probe('query/sgnodes/roots'));
-      if (roots !== undefined && roots > 0) return Date.now() - started;
+      if (roots !== undefined && roots > 0) return;
       last = roots === undefined ? 'no answer' : `${roots} root nodes`;
       if (Date.now() - started > timeoutMs) {
         const app = activeAppId(await probe('query/active-app')) ?? 'none';
@@ -384,20 +384,22 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     // A stalled launch has never shown its scene by waiting longer; only a fresh launch has (live run
     // 47385734270). So: launch, wait up to sceneTimeoutMs, and if no scene, Home and launch again,
     // within warmUpMs, and never past the point where a build and repeat would no longer fit.
-    const started = now();
-    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - started - typicalTryMs(profileSeconds, rrmSeconds);
+    // Elapsed time on the real clock, like the scene wait (`now` may be a test's frozen clock); the
+    // room before `deadlineMs` on the `now` clock, which the deadline belongs to.
+    const started = Date.now();
+    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - typicalTryMs(profileSeconds, rrmSeconds);
     const budgetMs = Math.max(1, Math.min(warmUpMs, roomMs));
     let launches = 0;
     for (;;) {
       launches++;
-      await run(launch);
-      const leftMs = budgetMs - (now() - started);
       try {
-        await waitForScene(Math.max(1, Math.min(sceneTimeoutMs, leftMs)));
+        await run(launch);
+        await waitForScene(Math.max(1, Math.min(sceneTimeoutMs, budgetMs - (Date.now() - started))));
         break;
       } catch (e) {
-        if (!(e instanceof RunnerError && e.code === 'scene_timeout')) throw e;
-        if (now() - started >= budgetMs) {
+        // A launch whose active-app wait fails is as stuck as one with no scene: Home, then again.
+        if (!(e instanceof RunnerError && (e.code === 'scene_timeout' || e.code === 'flow_failed'))) throw e;
+        if (Date.now() - started >= budgetMs) {
           if (budgetMs < warmUpMs) {
             throw new RunnerError('out_of_time', `the warm-up was cut at ${Math.round(budgetMs / 1000)} s by the deadline after ${launches} launches (${e.message})`);
           }
@@ -407,7 +409,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         await o.device.keypress('Home').catch(() => {});
       }
     }
-    log('warm-up', { seconds: Math.round((now() - started) / 1000), launches });
+    log('warm-up', { seconds: Math.round((Date.now() - started) / 1000), launches });
   }
   for (let i = 0; i < repeats; i++) {
     const order: ('base' | 'head')[] = i % 2 === 0 ? ['base', 'head'] : ['head', 'base'];

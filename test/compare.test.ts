@@ -631,3 +631,26 @@ test('compareBuilds warm-up: a launch that stalls is left with Home, and the nex
   assert.equal(events.filter(([e]) => e === 'warm-up retry').length, 1);
   assert.equal(keys[0], 'Home');
 });
+
+test('compareBuilds warm-up: a no-scene device with a frozen clock still ends, and a failed launch step is relaunched', async () => {
+  const frozen = options({ repeats: 1, warmUpMs: 700, sceneTimeoutMs: 300 }); // options() keeps its frozen fake clock
+  frozen.opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(frozen.opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
+
+  const { opts } = options({ repeats: 1, warmUpMs: 10_000, sceneTimeoutMs: 300 });
+  const dev = fakeDevice(0).device;
+  let posts = 0;
+  opts.device = {
+    ...dev,
+    // The first launch request fails, so the launch step fails; the next one works.
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev' && posts++ === 0) throw new Error('launch refused');
+      return dev.ecp(p, m);
+    },
+  };
+  const events: [string, Record<string, unknown>][] = [];
+  opts.log = (e, d) => events.push([e, d]);
+  await compareBuilds(opts);
+  assert.ok(events.some(([e, d]) => e === 'warm-up retry' && /launch refused/.test(String(d.reason))));
+  assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+});
