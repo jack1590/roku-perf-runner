@@ -2,7 +2,7 @@
 
 Roadmap: M1 step 1c-iii (#6), from the PO's verdict on #5.
 
-On a Cloud Device, `rrm_texture_bytes_peak` grows about 2.11 MB with every build and repeat in run order, whatever the build (live A/A run 47381168013). It measures the device's history, so the A/A can't show it `same`.
+On a Cloud Device, `rrm_texture_bytes_peak` grows 2,211,840 bytes (about 2.2 MB) with every build and repeat in run order, whatever the build (live A/A run 47381168013). It measures the device's history, so the A/A can't show it `same`.
 
 ## Steps (test-first, no Run)
 

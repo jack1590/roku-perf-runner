@@ -174,7 +174,7 @@ test('buildReport replays the live A/A: every gated metric same once texture is 
   assert.ok(r.rows.every((x) => x.verdict === 'same'));
   assert.deepEqual(r.reportOnly.map((x) => x.metric), ['rrm_texture_bytes_peak']);
   assert.ok(r.reportOnly[0].deltaPct < -8);
-  assert.match(r.reportOnly[0].reason, /launch/);
+  assert.match(r.reportOnly[0].reason, /repeat/);
 });
 
 test('buildReport: a report-only metric never fails the report, but a missing one does', () => {
@@ -189,7 +189,7 @@ test('buildReport: a report-only metric never fails the report, but a missing on
 });
 
 test('buildReport refuses report-only entries that would break the report', () => {
-  for (const reportOnly of [{ 'a|b': 'x' }, { m: '' }, { m: 'line\nbreak' }, { m: 'pipe | here' }, { m: 'x'.repeat(201) }, { m: 5 }, ['m']]) {
+  for (const reportOnly of [{ 'a|b': 'x' }, { m: '' }, { m: '   ' }, { m: 'line\nbreak' }, { m: 'pipe | here' }, { m: '<b>x</b>' }, { m: 'x'.repeat(201) }, { m: 5 }, ['m'], null]) {
     assert.throws(() => buildReport({ base: [rep({ m: 1 })], head: [rep({ m: 1 })], thresholdPct: 5, reportOnly } as never), (e) => e instanceof RunnerError && e.code === 'bad_input');
   }
 });
@@ -199,4 +199,31 @@ test('reportMarkdown lists report-only metrics apart, with the reason and no ver
   assert.match(md, /^\*\*PASS\*\*/);
   assert.match(md, /Report only, not gated:\n\n\| Metric \| Base \| Head \| Δ % \| Why \|\n\|---\|---\|---\|---\|---\|\n\| m \| 100 \| 50 \| -50\.00 \| drifts on this device \|/);
   assert.doesNotMatch(md.split('Report only')[0], /\| m \|/);
+});
+
+test('buildReport: report-only reads only checked entries; all metrics report-only fails; an empty panel is missing', () => {
+  const ro = { m: 'drifts' } as Record<string, string>;
+  Object.defineProperty(ro, 'a', { value: 'hidden | key', enumerable: false });
+  const r = buildReport({ base: [rep({ a: 1, m: 1 })], head: [rep({ a: 9, m: 1 })], thresholdPct: 5, reportOnly: ro });
+  assert.equal(r.ok, false);
+  assert.equal(r.rows.find((x) => x.metric === 'a')?.verdict, 'worse');
+
+  const all = buildReport({ base: [rep({ m: 1 })], head: [rep({ m: 1 })], thresholdPct: 5, reportOnly: { m: 'drifts' } });
+  assert.equal(all.ok, false);
+  assert.deepEqual(all.rows, []);
+
+  const empty = buildReport({
+    base: [rep({ rrm_texture_bytes_peak: 5, x: 1 }, { graphics_memory: 0 })],
+    head: [rep({ rrm_texture_bytes_peak: 5, x: 1 }, { graphics_memory: 3 })],
+    thresholdPct: 5,
+    reportOnly: RCE_REPORT_ONLY,
+  });
+  assert.deepEqual(empty.missing, ['rrm_texture_bytes_peak']);
+  assert.equal(empty.ok, false);
+});
+
+test('reportMarkdown reads a report saved before reportOnly existed', () => {
+  const old = buildReport({ base: [rep({ a: 1 })], head: [rep({ a: 1 })], thresholdPct: 5 }) as Partial<ReturnType<typeof buildReport>>;
+  delete old.reportOnly;
+  assert.match(reportMarkdown(old as never), /^\*\*PASS\*\*/);
 });

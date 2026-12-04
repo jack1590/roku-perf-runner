@@ -5,7 +5,7 @@ import { sceneRootCount } from './ecp.js';
 import { RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
-import { buildReport, type Report } from './report.js';
+import { buildReport, checkReportOnly, type Report } from './report.js';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
@@ -142,6 +142,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
+  // Checked before anything is installed: a bad map would otherwise fail only after the billed Run.
+  const reportOnly = o.reportOnly === undefined ? RCE_REPORT_ONLY : o.reportOnly;
+  checkReportOnly(reportOnly);
   mkdirSync(o.outDir, { recursive: true });
   const variants = { base: channelVariants(o.base), head: channelVariants(o.head) };
   const now = o.now ?? Date.now;
@@ -289,7 +292,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     head: side('head'),
     thresholdPct,
     expected: BSPROF_METRICS,
-    reportOnly: o.reportOnly ?? RCE_REPORT_ONLY,
+    reportOnly,
     ...(o.rceStartedAtMs === undefined ? {} : { rceMinutes: Math.round((now() - o.rceStartedAtMs) / 600) / 100 }),
   });
   return { report, repeats: records };

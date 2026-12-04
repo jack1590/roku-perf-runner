@@ -47,6 +47,21 @@ export interface Report {
 const NAME = /^(?!__proto__$)[A-Za-z0-9_.-]{1,64}$/; // `__proto__` would vanish as an object key
 const PANELS = new Set(Object.keys(RRM_PANEL_METRICS));
 
+// A reason goes into a Markdown table cell: one visible line, nothing that ends the cell or opens markup.
+const REASON = /^(?=.*\S)[^|\r\n`<>]{1,200}$/;
+
+/**
+ * Checks a `reportOnly` map and returns it as a Map of its own enumerable entries, the only ones
+ * checked. Throws `bad_input` for anything else.
+ */
+export function checkReportOnly(x: unknown): Map<string, string> {
+  if (typeof x !== 'object' || x === null || Array.isArray(x) ||
+    !Object.entries(x).every(([k, v]) => NAME.test(k) && typeof v === 'string' && REASON.test(v))) {
+    throw new RunnerError('bad_input', 'reportOnly maps plain metric names to a one-line reason of 1..200 visible characters, without |, backticks, < or >');
+  }
+  return new Map(Object.entries(x as Record<string, string>));
+}
+
 function check(side: string, repeats: unknown): RepeatResult[] {
   if (!Array.isArray(repeats) || repeats.length === 0) throw new RunnerError('bad_input', `${side} needs at least one repeat`);
   for (const r of repeats) {
@@ -79,13 +94,8 @@ export function buildReport(input: ReportInput): Report {
   if (!Array.isArray(expected) || !expected.every((n) => typeof n === 'string' && NAME.test(n))) {
     throw new RunnerError('bad_input', `expected must be a list of plain metric names (${NAME})`);
   }
-  const reportOnly = input.reportOnly ?? {};
-  const REASON = /^[^|\r\n`]{1,200}$/;
-  if (typeof reportOnly !== 'object' || reportOnly === null || Array.isArray(reportOnly) ||
-    !Object.entries(reportOnly).every(([k, v]) => NAME.test(k) && typeof v === 'string' && REASON.test(v))) {
-    throw new RunnerError('bad_input', 'reportOnly maps plain metric names to a one-line reason of 1..200 characters, without | or backticks');
-  }
-  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...expected, ...Object.keys(reportOnly)]);
+  const reportOnly = checkReportOnly(input.reportOnly === undefined ? {} : input.reportOnly);
+  const names = new Set([...all.flatMap((r) => Object.keys(r.metrics)), ...expected, ...reportOnly.keys()]);
   const missing = new Set<string>();
   for (const n of names) if (!all.every((r) => Object.hasOwn(r.metrics, n))) missing.add(n);
 
@@ -109,10 +119,10 @@ export function buildReport(input: ReportInput): Report {
     return out;
   };
   const compared = compare(samples(base), samples(head), { thresholdPct: input.thresholdPct, higherIsBetter: HIGHER_IS_BETTER }).rows;
-  const rows = compared.filter((r) => !Object.hasOwn(reportOnly, r.metric));
+  const rows = compared.filter((r) => !reportOnly.has(r.metric));
   const info = compared
-    .filter((r) => Object.hasOwn(reportOnly, r.metric))
-    .map(({ metric, base: b, head: h, deltaPct }) => ({ metric, base: b, head: h, deltaPct, reason: reportOnly[metric] }));
+    .filter((r) => reportOnly.has(r.metric))
+    .map(({ metric, base: b, head: h, deltaPct }) => ({ metric, base: b, head: h, deltaPct, reason: reportOnly.get(metric) as string }));
   return {
     ok: rows.length > 0 && missing.size === 0 && rows.every((r) => r.verdict !== 'worse'),
     thresholdPct: input.thresholdPct,
@@ -143,7 +153,7 @@ export function reportMarkdown(r: Report): string {
     '|---|---|---|---|---|',
     ...rows.map((x) => `| ${x.metric} | ${num(x.base)} | ${num(x.head)} | ${delta(x.deltaPct)} | ${x.verdict} |`),
   ];
-  if (r.reportOnly.length) {
+  if (r.reportOnly?.length) {
     out.push('', 'Report only, not gated:', '', '| Metric | Base | Head | Δ % | Why |', '|---|---|---|---|---|');
     for (const x of r.reportOnly) out.push(`| ${x.metric} | ${num(x.base)} | ${num(x.head)} | ${delta(x.deltaPct)} | ${x.reason} |`);
   }

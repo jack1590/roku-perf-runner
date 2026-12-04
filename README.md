@@ -154,7 +154,7 @@ reportMarkdown(report); // **FAIL**: 1 worse, 0 missing (threshold 5 %, …), th
 
 A metric is compared only if every repeat of both builds has it. A Resource Monitor panel in play (counted, or one of its metrics given) owes all its metrics, and needs samples in the window in every repeat; a repeat with no `panelCounts`, or no count for that panel, counts 0. Anything else is `missing`, even when both builds lack it: a gate can't vouch for a build it could not measure. `ok` is false when any metric is worse or missing, or when nothing was compared. Metric names must match `[A-Za-z0-9_.-]`, up to 64 characters. `RRM_PANEL_METRICS` lists each panel's metrics; panel keys in `panelCounts` must be its keys. Frame rate counts higher as better. The Markdown lists worse rows first, then the missing metrics, the panel counts and the RCE minutes.
 
-`reportOnly` maps metrics to a one-line reason: they are shown in their own table with the change but no verdict, and never fail the report, though a missing one still does. `compareBuilds` passes `RCE_REPORT_ONLY` by default: `rrm_texture_bytes_peak` grows about 2.1 MB with every launch on a Cloud Device, whatever the build (live A/A run 47381168013). Pass `reportOnly: {}` to gate it again, for example on a LAN Roku.
+`reportOnly` maps metrics to a one-line reason: they are shown in their own table with the change but no verdict, and never fail the report, though a missing one still does. `compareBuilds` passes `RCE_REPORT_ONLY` by default: `rrm_texture_bytes_peak` grows about 2.2 MB with every repeat on a Cloud Device, whatever the build (live A/A run 47381168013). Pass `reportOnly: {}` to gate it again, for example on a LAN Roku.
 
 ## Live runs
 

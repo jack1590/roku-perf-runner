@@ -1,7 +1,7 @@
 // Live comparison on a Roku Cloud Emulator: STARTS ONE BILLED RCE RUN and always stops it.
 // Compares the fixture channel with itself (aa) or with a copy whose per-key work is 100 times larger
 // (ab), with compareBuilds and 3 repeats, then checks M1's Done when:
-//   aa: the report passes, every metric is `same`, and every repeat has rrm_nodes_peak and
+//   aa: the report passes, every gated metric is `same`, and every repeat has rrm_nodes_peak and
 //       rrm_texture_bytes_peak above 0 (the scene was up in the window);
 //   ab: bsprof_cpu_us comes out `worse`.
 // Writes out/repeats.jsonl as it goes, then out/report.json and out/report.md, and adds the Markdown to

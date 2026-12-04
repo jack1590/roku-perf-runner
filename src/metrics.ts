@@ -33,9 +33,9 @@ export function bsprofMetrics(buf: Buffer): Metrics {
  * Metrics that measure a Cloud Device's history rather than the build, with the reason: `compareBuilds`
  * reports them without a verdict by default. Pass `reportOnly: {}` to gate them again.
  */
-export const RCE_REPORT_ONLY: Readonly<Record<string, string>> = {
-  rrm_texture_bytes_peak: 'grows about 2.1 MB with every launch on a Cloud Device, whatever the build',
-};
+export const RCE_REPORT_ONLY: Readonly<Record<string, string>> = Object.freeze({
+  rrm_texture_bytes_peak: 'grows about 2.2 MB with every repeat on a Cloud Device, whatever the build',
+});
 
 /** Metrics where a bigger number is better. Pass to `compare()` as `higherIsBetter`. */
 export const HIGHER_IS_BETTER: readonly string[] = ['rrm_fps_median'];
