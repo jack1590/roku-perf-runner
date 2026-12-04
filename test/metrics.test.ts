@@ -30,3 +30,13 @@ test('bsprofMetrics stays fast on mutated bytes', () => {
   assert.ok(Date.now() - started < 1_000);
   for (const v of Object.values(r)) assert.ok(Number.isFinite(v));
 });
+
+test('bsprofMetrics on inflated numbers: huge varints give finite totals or nothing', () => {
+  // The format has no length or count fields (NUL-ended strings, tag-driven records, loops bounded by
+  // the buffer), so "inflated" means huge values: 10-byte varints near 2^64 in place of real fields.
+  const huge = Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+  const m = Buffer.from(real);
+  for (let i = 400; i + huge.length < m.length - 400; i += 300) huge.copy(m, i);
+  const r = bsprofMetrics(m);
+  for (const v of Object.values(r)) assert.ok(Number.isFinite(v), JSON.stringify(r));
+});

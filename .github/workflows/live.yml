@@ -30,13 +30,15 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # Roku's own Apache-2.0 tool, run headless under xvfb-run by roku-perf (see roku-perf's README).
+      # Roku's own Apache-2.0 tool (Resource Monitor 5.1.0), run headless under xvfb-run by roku-perf.
       - name: Install Roku Resource Monitor (Linux)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb dbus-x11 libgtk-3-0t64 libnss3 libgbm1 libasound2t64
           mkdir -p "$RUNNER_TEMP/rrm-dl"
           curl -fsSL -o "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" https://devtools.web.roku.com/roku-resource-monitor/app/roku-resource-monitor-linux-x64.tar.gz
+          # Pinned: this job holds the RCE secrets. A new Roku build fails here; update the hash on purpose.
+          echo "c09ff84beb4c1d9b843c3d9dd484c7e4b9339571c9c136642c08446b901eca3a  $RUNNER_TEMP/rrm-dl/rrm.tar.gz" | sha256sum -c -
           sudo mkdir -p /opt/roku-resource-monitor
           sudo tar -xzf "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" --strip-components=1 -C /opt/roku-resource-monitor
       - run: npm run live
