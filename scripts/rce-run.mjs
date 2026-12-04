@@ -4,20 +4,22 @@
 // Permissive (ECP answers 403 in Limited mode) and dev mode on.
 import { RceClient } from 'roku-rce';
 
+// Read and removed when this module loads, before the importing script starts any child process
+// (zip, Resource Monitor). roku-perf starts Resource Monitor with this process's environment; it gets
+// the token on purpose (as ROKU_CLOUD_EMULATOR_TOKEN), and nothing else needs either secret.
+const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: deviceRef, RCE_SNAPSHOT: snapshotName } = process.env;
+delete process.env.RCE_TOKEN;
+delete process.env.RCE_DEV_PASSWORD;
+
 /**
  * Runs `body({ instance, target, startedAtMs })` on one Run capped at `maxRuntimeS`. `body` returns
  * true when its checks passed. Sets `process.exitCode = 1` on a failed check, an error, or a stop that
  * may have left the Run billing.
  */
 export async function runOnRce({ maxRuntimeS }, body) {
-  const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: deviceRef, RCE_SNAPSHOT: snapshotName } = process.env;
   if (!token || !devPassword || !deviceRef || !snapshotName) {
     throw new Error('Set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT.');
   }
-  // roku-perf starts Resource Monitor with this process's environment. It gets the token on purpose
-  // (as ROKU_CLOUD_EMULATOR_TOKEN); nothing else it starts needs either secret.
-  delete process.env.RCE_TOKEN;
-  delete process.env.RCE_DEV_PASSWORD;
 
   const rce = new RceClient({ token, devPassword });
   const device = await rce.findDevice(deviceRef);

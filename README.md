@@ -45,7 +45,7 @@ The `until` probes use two exported readers you can call on any ECP answer: `act
 ## Compare two builds
 
 ```js
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { compareBuilds, reportMarkdown } from 'roku-perf-runner';
 
 // `instance` is a running roku-rce RceInstance; `target` is the same device for roku-perf.
@@ -58,16 +58,18 @@ const { report } = await compareBuilds({
   outDir: 'out',
   repeats: 3, // default
   rceStartedAtMs: runStartedAt, // optional: puts the RCE minutes in the report
+  deadlineMs: runStartedAt + 23 * 60_000, // optional: stop cleanly before the Run's cap
+  onRepeat: (r) => appendFileSync('out/repeats.jsonl', JSON.stringify(r) + '\n'), // optional
 });
 console.log(reportMarkdown(report));
 process.exitCode = report.ok ? 0 : 1;
 ```
 
 Pass one channel zip per build. For each repeat (base and head in ABBA order) it:
-1. installs the build with the profiler keys (roku-perf's `withBsprof`), launches it, waits until ECP shows the scene, and profiles one run of the flow (`profileSeconds`, default 20; the flow must end first);
+1. installs the build with the profiler keys (roku-perf's `withBsprof`), launches it, waits until ECP shows the scene, and profiles one run of the flow (`profileSeconds`, default 30; the flow must end before the capture does). The profiler totals cover the whole capture: channel start, the flow, the idle tail and the Home that ends it;
 2. installs the build with every `bsprof_*` line removed, launches it, waits for the scene, and loops the flow for a whole Resource Monitor session (about 60 s). A profiler build with no profiler client can take about 60 s to show its scene, and the profiler adds its own overhead.
 
-Only samples taken while the flow looped count, and the report needs every profiler metric and every Resource Monitor panel in every repeat (see Report). The flow should end where it began, so it can loop. Expect about 2 minutes per build and repeat on a Cloud Device. `compareBuilds` throws `flow_failed` or `scene_timeout`; device and capture errors pass through. `channelVariants(zip)` gives the two installs on their own.
+Only Resource Monitor samples taken while the flow looped count, a session that did not flush counts no panel, and the report needs every profiler metric and every Resource Monitor panel in every repeat (see Report). The flow should end where it began, so it can loop. Expect about 2 minutes per build and repeat on a Cloud Device. `compareBuilds` throws `flow_failed`, `scene_timeout`, `profile_too_short` or `out_of_time` (the next build and repeat would pass `deadlineMs`, judged by the last one's duration); device and capture errors pass through. `onRepeat` gets each build and repeat as it ends, so a failure later keeps what was measured. `channelVariants(zip)` gives the two installs on their own.
 
 ## Metrics from a profile
 

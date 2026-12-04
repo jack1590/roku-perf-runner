@@ -1,4 +1,4 @@
-export type RunnerErrorCode = 'bad_flow' | 'bad_input' | 'flow_failed' | 'scene_timeout';
+export type RunnerErrorCode = 'bad_flow' | 'bad_input' | 'flow_failed' | 'scene_timeout' | 'profile_too_short' | 'out_of_time';
 
 /** Every error this library throws on its own. Device and RCE errors pass through as they are. */
 export class RunnerError extends Error {

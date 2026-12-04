@@ -17,7 +17,7 @@ src/
   flow.ts         Flow and Step types, runFlow() over a Device (keys, waits, ECP probes)
   ecp.ts          tiny readers for ECP XML answers (active app, media player state, scene root count)
   stats.ts        median() and compare(): per-metric verdicts
-  errors.ts       RunnerError (bad_flow, bad_input, flow_failed, scene_timeout)
+  errors.ts       RunnerError (bad_flow, bad_input, flow_failed, scene_timeout, profile_too_short, out_of_time)
   metrics.ts      bsprofMetrics(), rrmMetrics(), rrmPanelCounts(): compare() samples from a .bsprof or an RRM session
   report.ts       buildReport(), reportMarkdown(): the verdict over repeats of two builds
   compare.ts      compareBuilds(): drives one device through both builds' repeats; channelVariants()

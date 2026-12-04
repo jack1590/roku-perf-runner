@@ -4,7 +4,8 @@
 //   aa: the report passes, every metric is `same`, and every repeat has rrm_nodes_peak and
 //       rrm_texture_bytes_peak above 0 (the scene was up in the window);
 //   ab: bsprof_cpu_us comes out `worse`.
-// Writes out/report.json and out/report.md, and adds the Markdown to the CI job summary.
+// Writes out/repeats.jsonl as it goes, then out/report.json and out/report.md, and adds the Markdown to
+// the CI job summary.
 //
 //   RCE_TOKEN=... RCE_DEV_PASSWORD=... RCE_DEVICE=perf-poc-1 RCE_SNAPSHOT=perf-ready npm run live:compare -- aa
 //
@@ -54,7 +55,12 @@ await runOnRce({ maxRuntimeS: MAX_RUNTIME_S }, async ({ instance, target, starte
     flow: FLOW,
     outDir: out,
     repeats: 3,
+    // The flow takes about 12 s plus key latency; the capture also waits for the profiler to connect.
+    profileSeconds: 40,
     rceStartedAtMs: startedAtMs,
+    // Stop with what was measured, 2 min before the Run's cap.
+    deadlineMs: startedAtMs + (MAX_RUNTIME_S - 120) * 1000,
+    onRepeat: (r) => appendFileSync(path.join(out, 'repeats.jsonl'), `${JSON.stringify(r)}\n`),
     log: (event, data) => console.log(event, JSON.stringify(data)),
   });
   const md = reportMarkdown(report);
