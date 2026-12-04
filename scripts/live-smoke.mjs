@@ -104,10 +104,8 @@ for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
   });
 }
 
-/**
- * The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
- * shortcut: a fixed retry here; move it into roku-perf's captureBsprof if other callers hit it.
- */
+// The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
+// ponytail: a fixed retry here; move it into roku-perf's captureBsprof if other callers hit it.
 async function captureProfile(options) {
   for (let attempt = 1; ; attempt++) {
     try {

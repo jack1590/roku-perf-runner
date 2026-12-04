@@ -98,9 +98,12 @@ export function rrmMetrics(buf: Buffer): Metrics {
     }
     if (bad || values.length === 0) continue;
     for (const stat of stats) {
-      if (stat === 'median') out[`${name}_median`] = median(values);
-      else if (stat === 'peak') out[`${name}_peak`] = values.reduce((a, b) => Math.max(a, b));
-      else out[name] = values.reduce((a, b) => a + b, 0);
+      const [key, v] =
+        stat === 'median' ? [`${name}_median`, median(values)]
+        : stat === 'peak' ? [`${name}_peak`, values.reduce((a, b) => Math.max(a, b))]
+        : [name, values.reduce((a, b) => a + b, 0)];
+      // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.
+      if (Number.isFinite(v)) out[key] = v;
     }
   }
   return out;
