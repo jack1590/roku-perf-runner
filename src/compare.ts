@@ -65,7 +65,7 @@ export interface CompareBuildsOptions {
   warmUpMs?: number;
   /**
    * Epoch ms to finish by, such as the Run's cap less a margin. `compareBuilds` throws `out_of_time`
-   * when the warm-up would leave less than `typicalTryMs()`, and before each build and repeat that the
+   * when the warm-up would leave less than one repeat of both builds (2 × `typicalTryMs()`), and before each build and repeat that the
    * longest one so far (or, before a retry, a whole one with stalls) says would overrun it.
    */
   deadlineMs?: number;
@@ -158,7 +158,8 @@ const FLUSH_WAIT_S = 75;
 /**
  * About how long one build and repeat takes when nothing stalls: the profile, the Resource Monitor
  * session with a typical wait for its flush (60 s; at most `FLUSH_WAIT_S`), and 60 s for two installs
- * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` keeps that much room when it warms up.
+ * and two launches. The CLI sizes its minimum Run with it, and `compareBuilds` keeps twice that (one
+ * repeat of both builds) when it warms up.
  */
 export function typicalTryMs(profileSeconds = 30, rrmSeconds = 20): number {
   return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
@@ -377,17 +378,19 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const fullTryMs = (profileSeconds + rrmSeconds + FLUSH_WAIT_S + 120) * 1000 + 2 * sceneTimeoutMs;
   // A Cloud Device just booted sometimes runs no BrightScript on its first launches (live runs
   // 47384032816 and 47409287084): warm it up once, without the profiler, before measuring anything.
-  const leavesTooLittle = () => o.deadlineMs !== undefined && now() + typicalTryMs(profileSeconds, rrmSeconds) > o.deadlineMs;
+  // Room to keep after the warm-up: one repeat of both builds, so the report can come out at all.
+  const keepMs = 2 * typicalTryMs(profileSeconds, rrmSeconds);
+  const leavesTooLittle = () => o.deadlineMs !== undefined && now() + keepMs > o.deadlineMs;
   if (warmUpMs > 0) {
-    if (leavesTooLittle()) throw new RunnerError('out_of_time', 'a build and repeat no longer fits before the deadline');
+    if (leavesTooLittle()) throw new RunnerError('out_of_time', 'one repeat of both builds no longer fits before the deadline');
     await install(variants.base.plain, 'warm-up.zip');
     // A stalled launch has never shown its scene by waiting longer; only a fresh launch has (live run
     // 47385734270). So: launch, wait up to sceneTimeoutMs, and if no scene, Home and launch again,
-    // within warmUpMs, and never past the point where a build and repeat would no longer fit.
+    // within warmUpMs, and never past the point where one repeat of both builds would no longer fit.
     // Elapsed time on the real clock, like the scene wait (`now` may be a test's frozen clock); the
     // room before `deadlineMs` on the `now` clock, which the deadline belongs to.
     const started = Date.now();
-    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - typicalTryMs(profileSeconds, rrmSeconds);
+    const roomMs = o.deadlineMs === undefined ? Infinity : o.deadlineMs - now() - keepMs;
     const budgetMs = Math.max(1, Math.min(warmUpMs, roomMs));
     let launches = 0;
     for (;;) {
