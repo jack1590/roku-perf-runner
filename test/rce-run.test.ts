@@ -316,3 +316,21 @@ test('errorText escapes C1, line separators and bidi controls too', async () => 
   assert.equal(errorText(new Error('x\u200ey\u061cz\u200b\ufeff')), 'x\\u200ey\\u061cz\\u200b\\ufeff');
   assert.equal(errorText(new Error('s\u00adh\u{e0041}')), 's\\u00adh\\udb40\\udc41');
 });
+
+test('runOnRce on a signal bounds the shutdown wait and warns when it runs out', async () => {
+  const { client } = fakeClient();
+  let shutdownOpts: unknown;
+  (client as { waitUntilShutdown: unknown }).waitUntilShutdown = async (_id: number, o?: { timeoutMs?: number }) => {
+    shutdownOpts = o;
+    throw new Error('still running after 3000 ms');
+  };
+  const { opts, proc, lines } = options({ client: client as never });
+  await runOnRce(opts, async () => {
+    proc.emit('SIGTERM');
+    await proc.exited;
+    return true;
+  });
+  assert.deepEqual(shutdownOpts, { timeoutMs: 3000 });
+  assert.deepEqual(proc.exits, [143]);
+  assert.ok(lines.some((l) => /may still be billing/.test(l)));
+});

@@ -63,7 +63,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
   if (!snapshot?.ready) throw new Error(`Snapshot ${o.snapshot} of "${escapeText(String(device.name))}" is missing or not ready.`);
 
   /** Stops the Runs this client started, retrying; false if one may still be billing. A Run someone else started is never touched. */
-  const stopOwnRuns = async (timeoutMs: number, attempts: number) => {
+  const stopOwnRuns = async (timeoutMs: number, attempts: number, shutdownMs?: number) => {
     // Once a stop went out, success needs `shutdown` seen: a later stopStartedRuns may report nothing.
     let stoppedAny = false;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -72,7 +72,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
         log(`stop ${JSON.stringify(r)}`);
         stoppedAny ||= r.stopped.length > 0;
         if (!r.failed.length) {
-          if (stoppedAny) await rce.waitUntilShutdown(device.id);
+          if (stoppedAny) await rce.waitUntilShutdown(device.id, shutdownMs === undefined ? undefined : { timeoutMs: shutdownMs });
           return true;
         }
       } catch (e) {
@@ -112,7 +112,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
           new Promise((r) => (grace = setTimeout(r, o.startGraceMs ?? 4000))),
         ]);
         clearTimeout(grace);
-        const ok = await stopOwnRuns(3000, 1);
+        const ok = await stopOwnRuns(3000, 1, 3000) /* the stop and its shutdown wait fit before CI's SIGTERM */;
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
         log(`::error::A start on Cloud Device ${device.id} ("${escapeText(String(device.name))}") had not answered: its Run may still be billing. Check the RCE portal.`);
