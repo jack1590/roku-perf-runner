@@ -55,8 +55,8 @@ const groupSum = (s: Sample, field: string): number | undefined => {
   return total;
 };
 
-// [metric prefix, `session.live` key, value of one sample, stats]. Stat names end the metric name,
-// except `sum`, which is a total over the session.
+// [metric prefix, `session.live` key, value of one sample, stats]. The metric name ends in `_median`
+// (`median`, `renderMedian`) or `_peak`; a `sum` is a total over the session and adds no suffix.
 const RRM_SERIES: ReadonlyArray<readonly [string, string, (s: Sample) => unknown, readonly Stat[]]> = [
   ['rrm_memory_used_bytes', 'channel_system_memory_usage', (s) => s.used, ['median', 'peak']],
   ['rrm_memory_anon_bytes', 'channel_system_memory_usage', (s) => s.anon, ['peak']],
@@ -103,13 +103,13 @@ export function rrmMetrics(buf: Buffer): Metrics {
     }
     if (bad || values.length === 0) continue;
     for (const stat of stats) {
-      const [key, v] =
+      const [metric, v] =
         stat === 'median' ? [`${name}_median`, median(values)]
         : stat === 'renderMedian' ? [`${name}_median`, renderMedian(values)]
         : stat === 'peak' ? [`${name}_peak`, values.reduce((a, b) => Math.max(a, b))]
         : [name, values.reduce((a, b) => a + b, 0)];
       // Huge finite samples can still overflow a total or a median to Infinity, which compare() refuses.
-      if (Number.isFinite(v)) out[key] = v;
+      if (Number.isFinite(v)) out[metric] = v;
     }
   }
   return out;
