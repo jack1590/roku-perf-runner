@@ -22,21 +22,20 @@ test('bsprofMetrics gives nothing for a file that is not a complete profile', ()
   }
 });
 
-test('bsprofMetrics stays fast on mutated bytes', () => {
+test('bsprofMetrics gives nothing for mutated bytes, and stays fast', () => {
   const m = Buffer.from(real);
   for (let i = 200; i < m.length; i += 97) m[i] = 0xff;
   const started = Date.now();
-  const r = bsprofMetrics(m);
-  assert.ok(Date.now() - started < 1_000);
-  for (const v of Object.values(r)) assert.ok(Number.isFinite(v));
+  // Corrupt records are parse errors, so the profile is not complete: no partial totals.
+  assert.deepEqual(bsprofMetrics(m), {});
+  assert.ok(Date.now() - started < 1_000, 'a loose bound: about 2 ms here');
 });
 
-test('bsprofMetrics on inflated numbers: huge varints give finite totals or nothing', () => {
+test('bsprofMetrics on inflated numbers: huge varints give nothing, never partial totals', () => {
   // The format has no length or count fields (NUL-ended strings, tag-driven records, loops bounded by
   // the buffer), so "inflated" means huge values: 10-byte varints near 2^64 in place of real fields.
   const huge = Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
   const m = Buffer.from(real);
   for (let i = 400; i + huge.length < m.length - 400; i += 300) huge.copy(m, i);
-  const r = bsprofMetrics(m);
-  for (const v of Object.values(r)) assert.ok(Number.isFinite(v), JSON.stringify(r));
+  assert.deepEqual(bsprofMetrics(m), {});
 });
