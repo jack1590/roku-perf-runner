@@ -28,7 +28,8 @@ const DEFAULTS: CliDeps = { runOnRce, compareBuilds, log: (line) => console.erro
 
 const whole = (v: string | undefined, name: string, def: number, lo: number, hi: number) => {
   if (v === undefined) return def;
-  const n = Number(v);
+  // Digits only: Number() would also take 0x3, 1e0 and padded values.
+  const n = /^\d{1,6}$/.test(v) ? Number(v) : Number.NaN;
   if (!(Number.isInteger(n) && n >= lo && n <= hi)) throw new Error(`--${name} must be a whole number ${lo}..${hi}`);
   return n;
 };
@@ -70,7 +71,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     if (positionals.length !== 1 || positionals[0] !== 'compare') throw new Error('the only command is compare');
     if (!values.base || !values.head || !values.flow) throw new Error('compare needs --base, --head and --flow');
     if (!token || !devPassword || !device || !snapshot) throw new Error('set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT');
-    const threshold = values.threshold === undefined ? 5 : /\S/.test(values.threshold) ? Number(values.threshold) : Number.NaN;
+    const threshold = values.threshold === undefined ? 5 : /^\d{1,6}(\.\d{1,6})?$/.test(values.threshold) ? Number(values.threshold) : Number.NaN;
     if (!(Number.isFinite(threshold) && threshold >= 0)) throw new Error('--threshold must be a number >= 0');
     opts = {
       base: readFileSync(values.base),

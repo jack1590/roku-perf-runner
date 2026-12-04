@@ -80,7 +80,7 @@ test('cli: bad arguments exit 2 before any Run', async () => {
     [['compare', '--bogus']],
   ];
   const s = setup();
-  cases.push([s.args('--repeats', 'two')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
+  cases.push([s.args('--repeats', 'two')], [s.args('--repeats', '0x3')], [s.args('--repeats', '1e0')], [s.args('--max-minutes', ' 12 ')], [s.args('--max-minutes', '0')], [s.args('--max-minutes', '9')], [s.args(), { ...s.env, RCE_TOKEN: undefined }]);
   for (const [argv, env] of cases) {
     let ran = false;
     const deps = { ...s.deps, runOnRce: async () => { ran = true; return { passed: true, stopped: true }; } };
@@ -123,8 +123,8 @@ test('cli: old files in --out are removed first; the job summary is written, and
   assert.ok(t.lines.some((l) => /could not write the job summary/.test(l)));
 });
 
-test('cli: a blank --threshold is refused', async () => {
-  for (const v of ['', ' ']) {
+test('cli: a blank or odd --threshold is refused', async () => {
+  for (const v of ['', ' ', '0x5', '1e1', ' 5']) {
     const s = setup();
     assert.equal(await main(s.args('--threshold', v), s.env, s.deps), 2);
   }
