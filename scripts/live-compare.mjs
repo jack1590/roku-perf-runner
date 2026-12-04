@@ -10,11 +10,10 @@
 //   RCE_TOKEN=... RCE_DEV_PASSWORD=... RCE_DEVICE=perf-poc-1 RCE_SNAPSHOT=perf-ready npm run live:compare -- aa
 //
 // Needs Resource Monitor at /opt/roku-resource-monitor on Linux (see live.yml). Optional: OUT (default out).
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { compareBuilds, reportMarkdown } from '../dist/index.js';
+import { fixtureZip } from './fixture-zip.mjs';
 import { runOnRce } from './rce-run.mjs';
 
 const mode = process.argv[2];
@@ -26,26 +25,8 @@ const MAX_RUNTIME_S = 1500;
 // Ends where it began, so it can loop for a whole Resource Monitor session.
 const FLOW = { name: 'browse', steps: [{ press: 'Down', times: 6, gapMs: 1000 }, { press: 'Up', times: 6, gapMs: 1000 }] };
 
-/** The fixture channel as a zip; `slow` makes each focus change do 100 times the work. */
-function fixtureZip(slow) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-'));
-  try {
-    cpSync('test/fixtures/channel', dir, { recursive: true });
-    if (slow) {
-      const scene = path.join(dir, 'components', 'FixtureScene.xml');
-      const xml = readFileSync(scene, 'utf8');
-      if (!xml.includes('for i = 1 to 2000\n')) throw new Error('FixtureScene.xml changed: update the slow variant');
-      writeFileSync(scene, xml.replace('for i = 1 to 2000\n', 'for i = 1 to 200000\n'));
-    }
-    execFileSync('zip', ['-qr', path.join(dir, 'channel.zip'), 'manifest', 'source', 'components'], { cwd: dir });
-    return readFileSync(path.join(dir, 'channel.zip'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-const base = fixtureZip(false);
-const head = fixtureZip(mode === 'ab');
+const base = fixtureZip();
+const head = fixtureZip({ slow: mode === 'ab' });
 await runOnRce({ maxRuntimeS: MAX_RUNTIME_S }, async ({ instance, target, startedAtMs }) => {
   const { report, repeats } = await compareBuilds({
     device: instance,

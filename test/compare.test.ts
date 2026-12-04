@@ -157,7 +157,10 @@ test('compareBuilds: a failing flow throws flow_failed', async () => {
 });
 
 test('compareBuilds refuses bad options before touching the device', async () => {
-  for (const over of [{ repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' }]) {
+  for (const over of [
+    { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
+    { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
+  ]) {
     const { opts, calls } = options(over as never);
     await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError);
     assert.deepEqual(calls, []);

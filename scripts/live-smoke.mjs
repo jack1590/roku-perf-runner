@@ -8,12 +8,11 @@
 //
 // The Snapshot needs Network access = Permissive (ECP answers 403 in Limited mode) and dev mode on.
 // Optional: OUT (default out).
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof } from 'roku-perf';
+import { captureBsprof, captureResourceMonitor, RRM_PANELS } from 'roku-perf';
 import { bsprofMetrics, rrmMetrics, runFlow } from '../dist/index.js';
+import { fixtureZip } from './fixture-zip.mjs';
 import { runOnRce } from './rce-run.mjs';
 
 // Session JSON key for each Resource Monitor panel (session.live), from Resource Monitor 5.1.0 output.
@@ -32,20 +31,6 @@ const EXPECTED_BSPROF = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 
 const EXPECTED_RRM = ['rrm_memory_used_bytes_peak', 'rrm_cpu_pct_peak', 'rrm_texture_bytes_peak', 'rrm_nodes_peak', 'rrm_registry_bytes_peak', 'rrm_bs_objects_peak'];
 const out = process.env.OUT ?? 'out';
 
-/** The fixture channel as a zip, with the profiler streaming to the network. */
-function fixtureZip() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rpr-'));
-  try {
-    cpSync('test/fixtures/channel', dir, { recursive: true });
-    const manifest = path.join(dir, 'manifest');
-    writeFileSync(manifest, withBsprof(readFileSync(manifest, 'utf8')));
-    execFileSync('zip', ['-qr', path.join(dir, 'channel.zip'), 'manifest', 'source', 'components'], { cwd: dir });
-    return readFileSync(path.join(dir, 'channel.zip'));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 // The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
 // ponytail: a fixed retry here; move it into roku-perf's captureBsprof if other callers hit it.
 async function captureProfile(options) {
@@ -60,7 +45,7 @@ async function captureProfile(options) {
   }
 }
 
-const zip = fixtureZip();
+const zip = fixtureZip({ profiler: true });
 await runOnRce({ maxRuntimeS: 900 }, async ({ instance, target }) => {
   let failed = false;
   console.log('install', (await instance.install(zip, 'fixture.zip')).outcome);

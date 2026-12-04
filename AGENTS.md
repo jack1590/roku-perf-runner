@@ -22,7 +22,7 @@ src/
   report.ts       buildReport(), reportMarkdown(): the verdict over repeats of two builds
   compare.ts      compareBuilds(): drives one device through both builds' repeats; channelVariants()
 test/             node:test suites; fixtures/channel is a minimal dev channel for live runs
-scripts/          rce-run.mjs: one RCE Run that always stops; live-smoke.mjs and live-compare.mjs (aa|ab) run on it
+scripts/          rce-run.mjs: one RCE Run that always stops; fixture-zip.mjs; live-smoke.mjs and live-compare.mjs (aa|ab) use both
 docs/             ROADMAP.md, superpowers/plans/
 ```
 
