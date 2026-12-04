@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.1.x (M0), M1 in progress. Flows, metrics, the report, `compareBuilds` and the CLI work (see `docs/ROADMAP.md`).
+Status: 0.2.x (M1: compare two builds). Flows, metrics, the report, `compareBuilds` and the CLI work; M2 (first consumer) is next (see `docs/ROADMAP.md`).
 
 ## Install
 
