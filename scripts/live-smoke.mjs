@@ -1,6 +1,7 @@
 // Live smoke on a Roku Cloud Emulator: STARTS ONE BILLED RCE RUN and always stops it.
 // Starts the Cloud Device from its Snapshot, sideloads test/fixtures/channel with the profiler on,
-// runs a short flow, captures a 15 s profile, then stops the device and waits for `shutdown`.
+// runs a short flow while capturing a 15 s profile, then a 20 s Resource Monitor session (Linux:
+// Resource Monitor installed at /opt/roku-resource-monitor, see live.yml), then stops the device.
 //
 //   RCE_TOKEN=... RCE_DEV_PASSWORD=... RCE_DEVICE=perf-poc-1 RCE_SNAPSHOT=perf-ready npm run live
 //
@@ -11,10 +12,21 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { RceClient } from 'roku-rce';
-import { captureBsprof, withBsprof } from 'roku-perf';
+import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof } from 'roku-perf';
 import { runFlow } from '../dist/index.js';
 
 const MAX_RUNTIME_S = 900;
+// Session JSON key for each Resource Monitor panel (session.live), from Resource Monitor 5.1.0 output.
+const PANEL_KEYS = {
+  memory: 'channel_system_memory_usage',
+  graphics_memory: 'channel_graphics_memory_usage',
+  cpu: 'channel_cpu_usage',
+  scenegraph_nodes: 'channel_graph_metrics',
+  frame_rate: 'graphics_rendering_frame_rate',
+  registry_usage: 'registry_usage',
+  sgrendezvous: 'sgrendezvous',
+  object_byte_count: 'bs_objects',
+};
 const { RCE_TOKEN: token, RCE_DEV_PASSWORD: devPassword, RCE_DEVICE: deviceRef, RCE_SNAPSHOT: snapshotName } = process.env;
 if (!token || !devPassword || !deviceRef || !snapshotName) {
   throw new Error('Set RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE and RCE_SNAPSHOT.');
@@ -111,6 +123,21 @@ try {
   const b = await capture;
   console.log('bsprof', b);
   if (b.endedBy !== 'device' || b.bytes === 0) failed = true;
+
+  // The profile ended with Home: start the channel again for the Resource Monitor session.
+  const again = await runFlow(instance, { name: 'start', steps: [{ launch: 'dev' }, { until: { activeApp: 'dev' }, timeoutMs: 30_000 }] });
+  console.log('flow', JSON.stringify(again));
+  if (!again.ok) throw new Error('the fixture channel did not start again');
+  const rrm = captureResourceMonitor({ target, outFile: path.join(out, 'smoke-rrm.json'), seconds: 20, panels: [...RRM_PANELS] });
+  rrm.catch(() => {});
+  const browse2 = await runFlow(instance, { name: 'browse', steps: [{ wait: 2000 }, { press: 'Down', times: 6, gapMs: 1000 }, { press: 'Up', times: 6, gapMs: 1000 }] });
+  console.log('flow', JSON.stringify(browse2));
+  if (!browse2.ok) failed = true;
+  const s = await rrm;
+  const live = JSON.parse(readFileSync(s.path, 'utf8')).session?.live ?? {};
+  const missing = RRM_PANELS.filter((p) => !(live[PANEL_KEYS[p]]?.length > 0));
+  console.log('rrm', JSON.stringify({ ...s, panelsMissing: missing }));
+  if (!s.flushed || missing.length) failed = true;
 } catch (e) {
   console.error(e);
   failed = true;

@@ -15,7 +15,7 @@ jobs:
   smoke:
     # Fork PRs get no secrets; the label check keeps other labels from starting a Run.
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'run-live' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # One Run per Cloud Device at a time. On the job, so skipped label events never join the queue.
     concurrency:
@@ -30,6 +30,15 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Roku's own Apache-2.0 tool, run headless under xvfb-run by roku-perf (see roku-perf's README).
+      - name: Install Roku Resource Monitor (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb dbus-x11 libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+          mkdir -p "$RUNNER_TEMP/rrm-dl"
+          curl -fsSL -o "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" https://devtools.web.roku.com/roku-resource-monitor/app/roku-resource-monitor-linux-x64.tar.gz
+          sudo mkdir -p /opt/roku-resource-monitor
+          sudo tar -xzf "$RUNNER_TEMP/rrm-dl/rrm.tar.gz" --strip-components=1 -C /opt/roku-resource-monitor
       - run: npm run live
         env:
           RCE_TOKEN: ${{ secrets.RCE_TOKEN }}
