@@ -26,6 +26,10 @@ export interface RunOnRceOptions {
   proc?: RunProcess;
   /** Pause between stop attempts. Default 5000. */
   stopRetryMs?: number;
+  /** How long a signal waits for a start in flight; it must fit before CI's SIGTERM. Default 4000. */
+  startGraceMs?: number;
+  /** The exit code after a stray (uncaught or unhandled) error. Default 1; the CLI uses 2 ("could not compare"). */
+  errorExitCode?: number;
 }
 
 export interface RunContext {
@@ -95,7 +99,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       handlerStop = (async () => {
         // A start still waiting for its answer may not track its Run yet: give it up to 4 s to settle.
         let settled = !starting;
-        await Promise.race([starting?.catch(() => {}).then(() => (settled = true)), sleep(4000)]);
+        await Promise.race([starting?.catch(() => {}).then(() => (settled = true)), sleep(o.startGraceMs ?? 4000)]);
         const ok = await stopOwnRuns(3000, 1);
         if (settled) return ok;
         // The start is still out: its Run may appear after this stop and bill until maxRuntime.
@@ -113,7 +117,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
       errored = true;
       if (stopping) {
         // A stop is already under way: let it finish, but the job must still fail.
-        proc.exitCode = 1;
+        proc.exitCode = o.errorExitCode ?? 1;
         return;
       }
       stopping = true;
@@ -123,7 +127,7 @@ export async function runOnRce(o: RunOnRceOptions, body: (ctx: RunContext) => Pr
         return stopOwnRuns(30_000, 3);
       })();
       await handlerStop;
-      proc.exit(1);
+      proc.exit(o.errorExitCode ?? 1);
     }]);
   }
   for (const [event, fn] of listeners) proc.on(event, fn);

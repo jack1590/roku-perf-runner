@@ -26,6 +26,7 @@ function setup(over: { report?: typeof pass; throws?: Error; stopped?: boolean }
     log: (l) => void lines.push(l),
     runOnRce: async (o, body) => {
       seen.runOpts = o;
+      assert.equal(o.errorExitCode, 2, 'a stray error must not exit 1 (report failed)');
       try {
         const passed = await body({ instance: {} as never, target: { instanceUrl: 'https://i', token: o.token }, startedAtMs: 1_000_000 });
         return { passed, stopped: over.stopped ?? true };

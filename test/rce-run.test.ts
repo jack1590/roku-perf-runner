@@ -190,14 +190,24 @@ test('runOnRce stops the Run without running the body when the device has no ins
   assert.ok(lines.some((l) => /instance_api_url/.test(l)));
 });
 
-test('runOnRce warns that a Run may bill when a signal comes and the start never answers within 4 s', async () => {
-  const { client } = fakeClient({ startMs: 6000 });
-  const { opts, proc, lines } = options({ client: client as never });
+test('runOnRce warns that a Run may bill when a signal comes and the start does not answer within the grace', async () => {
+  const { client } = fakeClient({ startMs: 300 });
+  const { opts, proc, lines } = options({ client: client as never, startGraceMs: 20 });
   const run = runOnRce(opts, async () => true);
   await sleep(5);
   proc.emit('SIGTERM');
-  await sleep(4300);
+  await sleep(150);
   assert.deepEqual(proc.exits, [143]);
   assert.ok(lines.some((l) => /had not answered/.test(l)));
   await run;
+});
+
+test('runOnRce exits with errorExitCode after a stray error', async () => {
+  const { opts, proc } = options({ errorExitCode: 2 });
+  await runOnRce(opts, async () => {
+    proc.emit('uncaughtException', new Error('stray'));
+    await sleep(20);
+    return true;
+  });
+  assert.deepEqual(proc.exits, [2]);
 });

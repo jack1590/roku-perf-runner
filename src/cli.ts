@@ -95,7 +95,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     // Files from an earlier run must not be read or uploaded as this one's.
     for (const f of ['repeats.jsonl', 'report.json', 'report.md']) rmSync(path.join(opts.out, f), { force: true });
     result = await deps.runOnRce(
-      { token, devPassword, device, snapshot, maxRuntimeS: opts.maxMinutes * 60, log },
+      { token, devPassword, device, snapshot, maxRuntimeS: opts.maxMinutes * 60, log, errorExitCode: 2 },
       async ({ instance, target, startedAtMs }) => {
         ({ report } = await deps.compareBuilds({
           device: instance,
