@@ -283,3 +283,27 @@ test('compareBuilds treats an oversized capture file as no capture', async () =>
   const { report } = await compareBuilds(opts);
   assert.ok(report.missing.includes('bsprof_cpu_us'));
 });
+
+test('compareBuilds installs and tries once more when the scene never comes up, then gives up', async () => {
+  // The scene shows only from the second launch on.
+  const once = options({ repeats: 1, sceneTimeoutMs: 300 });
+  let launches = 0;
+  const ecp = once.opts.device.ecp;
+  once.opts.device = {
+    ...once.opts.device,
+    ecp: async (p: string, method?: 'GET' | 'POST') => {
+      if (method === 'POST' && p === 'launch/dev') launches++;
+      if (p === 'query/sgnodes/roots') return `<sgnodes><Root_Nodes node-count="${launches > 1 ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      return ecp(p, method);
+    },
+  };
+  const events: string[] = [];
+  once.opts.log = (e) => events.push(e);
+  const { repeats } = await compareBuilds(once.opts);
+  assert.equal(repeats.length, 2);
+  assert.deepEqual(events.filter((e) => e === 'retry'), ['retry']);
+
+  const never = options({ repeats: 1, sceneTimeoutMs: 200, now: Date.now });
+  never.opts.device = fakeDevice(1_000_000).device;
+  await assert.rejects(compareBuilds(never.opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout');
+});

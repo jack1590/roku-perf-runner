@@ -182,6 +182,59 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     }
   };
 
+  /** One build and repeat: the profile, then the Resource Monitor session. */
+  const measure = async (build: 'base' | 'head', name: string) => {
+    // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
+    await install(variants[build].profile, `${name}-profile.zip`);
+    await run(launch);
+    const bsprofPath = path.join(o.outDir, `${name}.bsprof`);
+    let profEnded: number | undefined;
+    const capture = profile(bsprofPath).finally(() => {
+      profEnded = now();
+    });
+    capture.catch(() => {});
+    let flowEnded: number;
+    try {
+      await waitForScene();
+      await run(flow);
+      flowEnded = now();
+    } finally {
+      await capture.catch(() => {}); // never leave the capture streaming behind a failure
+    }
+    await capture;
+    if (profEnded === undefined || profEnded < flowEnded) {
+      throw new RunnerError('profile_too_short', `the profile ended before the flow did: raise profileSeconds (now ${profileSeconds})`);
+    }
+
+    // Resource Monitor: the plain install, with the flow looping until the session is saved.
+    await install(variants[build].plain, `${name}-plain.zip`);
+    await run(launch);
+    await waitForScene();
+    const rrmPath = path.join(o.outDir, `${name}.rrm.json`);
+    let endedAt: number | undefined;
+    const session = rrm({ target: o.target, outFile: rrmPath, seconds: rrmSeconds, panels: [...RRM_PANELS], channelId }).finally(() => {
+      endedAt = now();
+    });
+    session.catch(() => {});
+    const fromMs = now();
+    try {
+      // The pause lets timers run between loops, so a flow that never waits can't starve the capture.
+      do {
+        await run(flow);
+        await sleep(100);
+      } while (endedAt === undefined);
+    } finally {
+      await session.catch(() => {}); // never leave a capture running behind a failed flow
+    }
+    const s = await session;
+    const window = { fromMs, toMs: endedAt ?? now() };
+    const file = readOrEmpty(s.path);
+    // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
+    const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
+    const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
+    return { bsprofPath, s, window, metrics, panelCounts };
+  };
+
   const records: RepeatRecord[] = [];
   let longestMs = 0;
   for (let i = 0; i < repeats; i++) {
@@ -192,54 +245,18 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       if (o.deadlineMs !== undefined && began + longestMs > o.deadlineMs) {
         throw new RunnerError('out_of_time', `${name} would end after the deadline (the longest build and repeat so far took ${Math.round(longestMs / 1000)} s)`);
       }
-      // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
-      await install(variants[build].profile, `${name}-profile.zip`);
-      await run(launch);
-      const bsprofPath = path.join(o.outDir, `${name}.bsprof`);
-      let profEnded: number | undefined;
-      const capture = profile(bsprofPath).finally(() => {
-        profEnded = now();
-      });
-      capture.catch(() => {});
-      let flowEnded: number;
-      try {
-        await waitForScene();
-        await run(flow);
-        flowEnded = now();
-      } finally {
-        await capture.catch(() => {}); // never leave the capture streaming behind a failure
+      // A Cloud Device sometimes never shows the scene after a launch: install and try once more.
+      let m: Awaited<ReturnType<typeof measure>>;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          m = await measure(build, name);
+          break;
+        } catch (e) {
+          if (attempt >= 2 || !(e instanceof RunnerError && e.code === 'scene_timeout')) throw e;
+          log('retry', { build, repeat: i + 1, reason: e.message });
+        }
       }
-      await capture;
-      if (profEnded === undefined || profEnded < flowEnded) {
-        throw new RunnerError('profile_too_short', `the profile ended before the flow did: raise profileSeconds (now ${profileSeconds})`);
-      }
-
-      // Resource Monitor: the plain install, with the flow looping until the session is saved.
-      await install(variants[build].plain, `${name}-plain.zip`);
-      await run(launch);
-      await waitForScene();
-      const rrmPath = path.join(o.outDir, `${name}.rrm.json`);
-      let endedAt: number | undefined;
-      const session = rrm({ target: o.target, outFile: rrmPath, seconds: rrmSeconds, panels: [...RRM_PANELS], channelId }).finally(() => {
-        endedAt = now();
-      });
-      session.catch(() => {});
-      const fromMs = now();
-      try {
-        // The pause lets timers run between loops, so a flow that never waits can't starve the capture.
-        do {
-          await run(flow);
-          await sleep(100);
-        } while (endedAt === undefined);
-      } finally {
-        await session.catch(() => {}); // never leave a capture running behind a failed flow
-      }
-      const s = await session;
-      const window = { fromMs, toMs: endedAt ?? now() };
-      const file = readOrEmpty(s.path);
-      // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
-      const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
-      const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
+      const { bsprofPath, s, window, metrics, panelCounts } = m;
       const record: RepeatRecord = { build, repeat: i + 1, bsprofPath, rrmPath: s.path, rrmFlushed: s.flushed, window, metrics, panelCounts };
       records.push(record);
       o.onRepeat?.(record);
