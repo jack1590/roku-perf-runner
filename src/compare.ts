@@ -284,36 +284,38 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
-  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything. The last
-  // error is kept, so a timeout can say why and a refusal can stop at once.
-  let lastEcpError: unknown;
-  const probe = async (ecpPath: string) => {
+  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything. It gives
+  // back its own error, if it had one, so a timeout can say why and a refusal can stop at once.
+  const probe = async (ecpPath: string): Promise<{ answer: string; error?: unknown }> => {
     let timer: NodeJS.Timeout | undefined;
-    const answer = await Promise.race([
-      o.device.ecp(ecpPath).catch((e: unknown) => {
-        lastEcpError = e;
-        return '';
-      }),
-      new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
+    const result = await Promise.race([
+      o.device.ecp(ecpPath).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ answer: '', error }),
+      ),
+      new Promise<{ answer: string }>((r) => (timer = setTimeout(() => r({ answer: '' }), SCENE_POLL_MS))),
     ]);
     clearTimeout(timer);
-    return answer;
+    return result;
   };
   const waitForScene = async (timeoutMs = sceneTimeoutMs) => {
     const started = Date.now();
     let last = 'no answer';
-    lastEcpError = undefined;
+    // The error of the latest roots query only: an answer after an error clears it.
+    let lastError: unknown;
     for (;;) {
-      const roots = sceneRootCount(await probe('query/sgnodes/roots'));
+      const p = await probe('query/sgnodes/roots');
+      lastError = p.error;
+      const roots = sceneRootCount(p.answer);
       if (roots !== undefined && roots > 0) return;
       // ECP refusing the query won't change by waiting (Limited network access, wrong device).
-      if ((lastEcpError as { code?: unknown } | undefined)?.code === 'ecp_forbidden') {
-        throw new RunnerError('ecp_forbidden', `ECP refused the scene query (${errorText(lastEcpError)}): the Snapshot needs Network access Permissive`);
+      if ((lastError as { code?: unknown } | undefined)?.code === 'ecp_forbidden') {
+        throw new RunnerError('ecp_forbidden', `ECP refused the scene query (${errorText(lastError)}): the Snapshot needs Network access Permissive`);
       }
       last = roots === undefined ? 'no answer' : `${roots} root nodes`;
       if (Date.now() - started > timeoutMs) {
-        const app = activeAppId(await probe('query/active-app')) ?? 'none';
-        const why = lastEcpError === undefined ? '' : `, last error: ${errorText(lastEcpError)}`;
+        const app = activeAppId((await probe('query/active-app')).answer) ?? 'none';
+        const why = lastError === undefined ? '' : `, last error: ${errorText(lastError)}`;
         throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app}${why})`);
       }
       await sleep(250);

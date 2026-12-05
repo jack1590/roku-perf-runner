@@ -793,3 +793,18 @@ test('compareBuilds: a failed flow aborts its capture instead of waiting it out'
     assert.ok(Date.now() - started < 5000, `${phase}: the capture was not waited out`);
   }
 });
+
+test('compareBuilds: an ECP error followed by answers is not reported, and an early 403 does not stop a wait that recovers', async () => {
+  const { opts } = options({ repeats: 1, sceneTimeoutMs: 600, now: Date.now });
+  const dev = fakeDevice(0).device;
+  let polls = 0;
+  opts.device = { ...dev, ecp: async (p: string, m?: 'GET' | 'POST') => {
+    if (p === 'query/sgnodes/roots') {
+      polls++;
+      if (polls === 1) throw Object.assign(new Error('ECP answered 403'), { code: 'other' });
+      return '<sgnodes><Root_Nodes node-count="0"></Root_Nodes></sgnodes>';
+    }
+    return dev.ecp(p, m);
+  } };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && !/last error/.test(e.message) && /last: 0 root nodes/.test(e.message));
+});
