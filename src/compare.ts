@@ -246,8 +246,8 @@ const intIn = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n 
  * profiler install, then a Resource Monitor session on the plain install with the flow looping
  * throughout. Resource Monitor metrics come only from samples taken while the flow looped; profiler
  * totals cover the whole capture (channel start, the flow, the idle tail and the Home that ends it).
- * Throws `bad_input`, `flow_failed`, `scene_timeout`, `profile_too_short` or `out_of_time`; capture
- * and device errors pass through.
+ * Throws `bad_input`, `flow_failed`, `scene_timeout`, `profile_too_short`, `out_of_time`,
+ * `channel_exited` or `ecp_forbidden`; capture and device errors pass through.
  */
 export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: Report; repeats: RepeatRecord[] }> {
   const repeats = o.repeats ?? 3;
@@ -308,7 +308,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       lastError = p.error;
       const roots = sceneRootCount(p.answer);
       if (roots !== undefined && roots > 0) return;
-      // ECP refusing the query won't change by waiting (Limited network access, wrong device).
+      // ECP refusing the query won't change by waiting (Limited network access, wrong device). roku-rce's
+      // `ecp()` throws `code: 'ecp_forbidden'` on a 403 (since 1.0.0).
       if ((lastError as { code?: unknown } | undefined)?.code === 'ecp_forbidden') {
         throw new RunnerError('ecp_forbidden', `ECP refused the scene query (${errorText(lastError)}): the Snapshot needs Network access Permissive`);
       }

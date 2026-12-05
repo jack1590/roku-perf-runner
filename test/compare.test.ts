@@ -794,7 +794,7 @@ test('compareBuilds: a failed flow aborts its capture instead of waiting it out'
   }
 });
 
-test('compareBuilds: an ECP error followed by answers is not reported, and an early 403 does not stop a wait that recovers', async () => {
+test('compareBuilds: a scene_timeout leaves out an ECP error that later answers replaced', async () => {
   const { opts } = options({ repeats: 1, sceneTimeoutMs: 600, now: Date.now });
   const dev = fakeDevice(0).device;
   let polls = 0;
