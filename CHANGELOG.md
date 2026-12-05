@@ -4,8 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
+
+### Added
+- `RunnerError` codes `channel_exited` and `ecp_forbidden`.
+
 ### Changed
-- `compareBuilds` failures name their cause and waste no billed time: a channel that exits during the profile throws `channel_exited` (not retried); ECP refusing the scene query throws `ecp_forbidden` at once (not retried); a `scene_timeout` carries the last ECP error; a failed flow aborts its capture instead of waiting it out. New `RunnerError` codes `channel_exited` and `ecp_forbidden`.
+- `compareBuilds` failures name their cause and waste no billed time: a channel that exits during the profile throws `channel_exited` (not retried); ECP refusing the scene query throws `ecp_forbidden` at once (not retried); a `scene_timeout` carries the last ECP error; a failed flow aborts its capture instead of waiting it out.
 
 ## [0.2.0] - 2026-12-04
 

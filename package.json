@@ -1,6 +1,6 @@
 {
   "name": "roku-perf-runner",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Run scripted Roku app flows on Roku Cloud Emulator, capture profiler and Resource Monitor data, and compare two builds",
   "type": "module",
   "main": "dist/index.js",
