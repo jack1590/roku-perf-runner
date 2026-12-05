@@ -35,7 +35,7 @@ The first user is a Roku channel team: a perf job after each release candidate c
 
 ### M2 — First consumer
 - **Goal:** a channel team's release workflow runs a comparison after each release candidate and posts the summary.
-- **Steps:** before the first consumer, failures name their cause and waste no billed time (Fable review of #5, items 3, 6 and 7c): a channel that exits during the profile is reported as such and not retried; a `scene_timeout` carries the last ECP error, and `ecp_forbidden` is not retried; a failed flow aborts its capture.
+- **Steps:** 2a before the first consumer, failures name their cause and waste no billed time (Fable review of #5, items 3, 6 and 7c): a channel that exits during the profile throws `channel_exited` and is not retried; a `scene_timeout` carries the last ECP error, and `ecp_forbidden` stops at once and is not retried; a failed flow aborts its capture; unit tests only, no Run (PR #16). 2b release 0.2.1 right after 2a merges, before the first consumer's workflow goes live, so that workflow starts on a version that names its failures; no Run is needed for the release (2a changes only failure paths, not verdicts). 2c the first consumer's release workflow runs `roku-perf-runner compare` on each release candidate and posts the summary.
 
 ## Later
 
