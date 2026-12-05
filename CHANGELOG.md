@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-05
+## [0.2.1] - 2026-12-04
 
 ### Added
 - `RunnerError` codes `channel_exited` and `ecp_forbidden`.
