@@ -3,7 +3,7 @@ import zlib from 'node:zlib';
 import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
 import { activeAppId, sceneRootCount } from './ecp.js';
-import { escapeText, RunnerError } from './errors.js';
+import { errorText, escapeText, RunnerError } from './errors.js';
 import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, checkReportOnly, type Report } from './report.js';
@@ -284,11 +284,16 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
   };
-  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything.
+  // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything. The last
+  // error is kept, so a timeout can say why and a refusal can stop at once.
+  let lastEcpError: unknown;
   const probe = async (ecpPath: string) => {
     let timer: NodeJS.Timeout | undefined;
     const answer = await Promise.race([
-      o.device.ecp(ecpPath).catch(() => ''),
+      o.device.ecp(ecpPath).catch((e: unknown) => {
+        lastEcpError = e;
+        return '';
+      }),
       new Promise<string>((r) => (timer = setTimeout(() => r(''), SCENE_POLL_MS))),
     ]);
     clearTimeout(timer);
@@ -297,23 +302,29 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const waitForScene = async (timeoutMs = sceneTimeoutMs) => {
     const started = Date.now();
     let last = 'no answer';
+    lastEcpError = undefined;
     for (;;) {
       const roots = sceneRootCount(await probe('query/sgnodes/roots'));
       if (roots !== undefined && roots > 0) return;
+      // ECP refusing the query won't change by waiting (Limited network access, wrong device).
+      if ((lastEcpError as { code?: unknown } | undefined)?.code === 'ecp_forbidden') {
+        throw new RunnerError('ecp_forbidden', `ECP refused the scene query (${errorText(lastEcpError)}): the Snapshot needs Network access Permissive`);
+      }
       last = roots === undefined ? 'no answer' : `${roots} root nodes`;
       if (Date.now() - started > timeoutMs) {
         const app = activeAppId(await probe('query/active-app')) ?? 'none';
-        throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app})`);
+        const why = lastEcpError === undefined ? '' : `, last error: ${errorText(lastEcpError)}`;
+        throw new RunnerError('scene_timeout', `no scene after ${timeoutMs} ms (last: ${last}, active app: ${app}${why})`);
       }
       await sleep(250);
     }
   };
   // The profiler stream answers 503 for a moment after the channel starts: retry for up to 10 s.
   // ponytail: a fixed retry, also in scripts/live-smoke.mjs; move it into roku-perf's captureBsprof.
-  const profile = async (out: string) => {
+  const profile = async (out: string, signal: AbortSignal) => {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await bsprof({ target: o.target, out, seconds: profileSeconds });
+        return await bsprof({ target: o.target, out, seconds: profileSeconds, signal });
       } catch (e) {
         if (attempt >= 10 || !/HTTP 503/.test((e as Error).message)) throw e;
         await sleep(1000);
@@ -327,23 +338,34 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     await install(variants[build].profile, `${name}-profile.zip`);
     await run(launch);
     const bsprofPath = path.join(o.outDir, `${name}.bsprof`);
+    // The profile phase is timed on the real clock: it compares lengths, not windows.
+    const profAbort = new AbortController();
+    const capStart = Date.now();
     let profEnded: number | undefined;
-    const capture = profile(bsprofPath).finally(() => {
-      profEnded = now();
+    const capture = profile(bsprofPath, profAbort.signal).finally(() => {
+      profEnded = Date.now();
     });
     capture.catch(() => {});
     let flowEnded: number;
     let sceneAt: number;
     try {
       await waitForScene();
-      sceneAt = now();
+      sceneAt = Date.now();
       await run(flow);
-      flowEnded = now();
+      flowEnded = Date.now();
+    } catch (e) {
+      profAbort.abort(); // a failed flow must not wait out the whole capture
+      throw e;
     } finally {
       await capture.catch(() => {}); // never leave the capture streaming behind a failure
     }
     await capture;
     if (profEnded === undefined || profEnded < flowEnded) {
+      // The stream ended before its time while the flow still ran: the channel exited (a crash).
+      // A retry would only crash again.
+      if (profEnded !== undefined && profEnded - capStart < profileSeconds * 900) {
+        throw new RunnerError('channel_exited', `the channel exited ${Math.round((profEnded - capStart) / 1000)} s into the ${profileSeconds} s profile, during the flow`);
+      }
       // A flow longer than the profile fails the same way every time: no retry for that.
       if (flowEnded - sceneAt >= profileSeconds * 1000) {
         throw new RunnerError('bad_input', `the flow alone takes ${Math.round((flowEnded - sceneAt) / 1000)} s: raise profileSeconds (now ${profileSeconds})`);
@@ -357,7 +379,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     await waitForScene();
     const rrmPath = path.join(o.outDir, `${name}.rrm.json`);
     let endedAt: number | undefined;
-    const session = rrm({ target: o.target, outFile: rrmPath, seconds: rrmSeconds, panels: [...RRM_PANELS], channelId }).finally(() => {
+    const rrmAbort = new AbortController();
+    const session = rrm({ target: o.target, outFile: rrmPath, seconds: rrmSeconds, panels: [...RRM_PANELS], channelId, signal: rrmAbort.signal }).finally(() => {
       endedAt = now();
     });
     session.catch(() => {});
@@ -368,6 +391,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         await run(flow);
         await sleep(100);
       } while (endedAt === undefined);
+    } catch (e) {
+      rrmAbort.abort(); // a failed flow must not wait out the whole session
+      throw e;
     } finally {
       await session.catch(() => {}); // never leave a capture running behind a failed flow
     }
