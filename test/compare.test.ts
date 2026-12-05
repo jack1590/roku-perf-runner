@@ -148,6 +148,7 @@ test('compareBuilds: a head build that uses more CPU is worse', async () => {
 test('compareBuilds: a broken profile and a capture outside the window fail closed', async () => {
   const { opts } = options({ repeats: 1 });
   opts.capture!.bsprof = async (o) => {
+    await new Promise((r) => setTimeout(r, 30)); // a capture outlasts the one-press flow
     writeFileSync(o.out, 'garbage');
     return { path: o.out, bytes: 7, endedBy: 'device', homeStatus: 200 } as never;
   };
@@ -193,8 +194,38 @@ test('channelVariants handles CRLF and a BOM, and refuses an oversized zip or on
   assert.throws(() => channelVariants(bomb, small), (e) => e instanceof RunnerError && /unzips to more/.test(e.message));
 });
 
-test('compareBuilds: a flow that outlasts the profile throws profile_too_short', async () => {
-  const { opts } = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 50 }] } });
+/** A device whose scene shows `polls[n]` root polls after launch n (the last entry repeats). */
+function lateSceneDevice(polls: number[]) {
+  const base = fakeDevice(0).device;
+  let launches = 0;
+  let since = 0;
+  return {
+    ...base,
+    ecp: async (p: string, m?: 'GET' | 'POST') => {
+      if (m === 'POST' && p === 'launch/dev') {
+        launches++;
+        since = 0;
+      }
+      if (p === 'query/sgnodes/roots') {
+        const need = polls[Math.min(launches, polls.length) - 1] ?? 0;
+        return `<sgnodes><Root_Nodes node-count="${since++ >= need ? 2 : 0}"></Root_Nodes></sgnodes>`;
+      }
+      return base.ecp(p, m);
+    },
+  };
+}
+
+/** A profile capture that runs its whole length (on a 1 s profile), as a real one does. */
+const fullCapture = (real: NonNullable<CompareBuildsOptions['capture']>['bsprof']) => async (o: Parameters<NonNullable<typeof real>>[0]) => {
+  await new Promise((r) => setTimeout(r, (o.seconds ?? 1) * 1000));
+  return real!(o);
+};
+
+test('compareBuilds: a scene too late for the profile throws profile_too_short (after one more try)', async () => {
+  // The scene shows about 1 s after each launch; the 1 s profile ends before the 0.3 s flow does.
+  const { opts } = options({ repeats: 1, now: Date.now, profileSeconds: 1, flow: { name: 'slow', steps: [{ wait: 300 }] } });
+  opts.device = lateSceneDevice([4]);
+  opts.capture!.bsprof = fullCapture(opts.capture!.bsprof);
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'profile_too_short');
 });
 
@@ -258,7 +289,10 @@ test('compareBuilds hands over each repeat as it ends, and stops before a deadli
 
 test('compareBuilds: captures that wrote no file fail the report closed', async () => {
   const { opts } = options({ repeats: 1 });
-  opts.capture!.bsprof = async (o) => ({ path: o.out, bytes: 0, endedBy: 'device', homeStatus: 200 }) as never;
+  opts.capture!.bsprof = async (o) => {
+    await new Promise((r) => setTimeout(r, 30)); // a capture outlasts the one-press flow
+    return { path: o.out, bytes: 0, endedBy: 'device', homeStatus: 200 } as never;
+  };
   const rrm = opts.capture!.rrm!;
   opts.capture!.rrm = (o) => rrm(o).then((r) => ({ ...r, path: `${o.outFile}.never-written` }));
   const { report } = await compareBuilds(opts);
@@ -292,6 +326,7 @@ test('compareBuilds stops before a build and repeat that the longest one so far 
 test('compareBuilds treats an oversized capture file as no capture', async () => {
   const { opts } = options({ repeats: 1 });
   opts.capture!.bsprof = async (o) => {
+    await new Promise((r) => setTimeout(r, 30)); // a capture outlasts the one-press flow
     writeFileSync(o.out, '');
     truncateSync(o.out, 64 * 1024 * 1024 + 1); // sparse: no memory or disk used
     return { path: o.out, bytes: 1, endedBy: 'device', homeStatus: 200 } as never;
@@ -325,14 +360,14 @@ test('compareBuilds installs and tries once more when the scene never comes up, 
 });
 
 test('compareBuilds retries a profile cut short once, and not past the deadline', async () => {
-  const late = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 50 }] } });
+  // Only the first launch shows its scene late; the retry and the other launches are prompt.
+  const late = options({ repeats: 1, now: Date.now, profileSeconds: 1, flow: { name: 'slow', steps: [{ wait: 300 }] } });
+  late.opts.device = lateSceneDevice([4, 0]);
   let tries = 0;
-  const real = late.opts.capture!.bsprof!;
+  const full = fullCapture(late.opts.capture!.bsprof);
   late.opts.capture!.bsprof = async (o) => {
     tries++;
-    if (tries === 1) return real(o); // ends at once: the flow outlasts it
-    await new Promise((r) => setTimeout(r, 100));
-    return real(o);
+    return full(o);
   };
   const { repeats } = await compareBuilds(late.opts);
   assert.equal(repeats.length, 2);
@@ -347,8 +382,8 @@ test('compareBuilds retries a profile cut short once, and not past the deadline'
 test('compareBuilds does not retry a flow that is longer than the profile', async () => {
   const { opts } = options({ repeats: 1, now: Date.now, profileSeconds: 1, flow: { name: 'long', steps: [{ wait: 1100 }] } });
   let tries = 0;
-  const real = opts.capture!.bsprof!;
-  opts.capture!.bsprof = (o) => (tries++, real(o));
+  const full = fullCapture(opts.capture!.bsprof);
+  opts.capture!.bsprof = (o) => (tries++, full(o));
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'bad_input' && /flow alone/.test(e.message));
   assert.equal(tries, 1);
 });
@@ -703,4 +738,73 @@ test('compareBuilds warm-up logs a Home press that fails, then still relaunches'
   await compareBuilds(opts);
   assert.ok(events.some(([e, d]) => e === 'warm-up home failed' && /key refused/.test(String(d.error))));
   assert.equal(events.find(([e]) => e === 'warm-up')?.[1].launches, 2);
+});
+
+test('compareBuilds: a channel that exits during the flow throws channel_exited, with no retry', async () => {
+  // The capture ends after 30 ms of a 30 s profile while the flow still runs: the channel is gone.
+  const { opts } = options({ repeats: 1, now: Date.now, flow: { name: 'slow', steps: [{ wait: 300 }] } });
+  let tries = 0;
+  const real = opts.capture!.bsprof!;
+  opts.capture!.bsprof = async (o) => (tries++, real(o));
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'channel_exited');
+  assert.equal(tries, 1);
+});
+
+test('compareBuilds: ECP refusing the scene query stops at once with ecp_forbidden', async () => {
+  const { opts, calls } = options({ repeats: 1 });
+  const dev = opts.device;
+  opts.device = { ...dev, ecp: async (p: string, m?: 'GET' | 'POST') => {
+    if (p === 'query/sgnodes/roots') throw Object.assign(new Error('ECP answered 403'), { code: 'ecp_forbidden' });
+    return dev.ecp(p, m);
+  } };
+  const started = Date.now();
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'ecp_forbidden' && /Permissive/.test(e.message));
+  assert.ok(Date.now() - started < 5000, 'no waiting out the scene timeout');
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 1);
+});
+
+test('compareBuilds: a scene_timeout names the last ECP error', async () => {
+  const { opts } = options({ repeats: 1, sceneTimeoutMs: 300, now: Date.now });
+  const dev = fakeDevice(0).device;
+  opts.device = { ...dev, ecp: async (p: string, m?: 'GET' | 'POST') => {
+    if (p === 'query/sgnodes/roots') throw new Error('connect ECONNREFUSED');
+    return dev.ecp(p, m);
+  } };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && /last error: connect ECONNREFUSED/.test(e.message));
+});
+
+test('compareBuilds: a failed flow aborts its capture instead of waiting it out', async () => {
+  for (const phase of ['profile', 'rrm'] as const) {
+    const { opts } = options({ repeats: 1, now: Date.now });
+    let aborted = false;
+    const waitAbort = (signal?: AbortSignal) => new Promise((_, reject) => {
+      const t = setTimeout(() => reject(new Error('not aborted in time')), 10_000);
+      signal?.addEventListener('abort', () => { clearTimeout(t); aborted = true; reject(new Error('aborted')); });
+    });
+    if (phase === 'profile') opts.capture!.bsprof = (o) => waitAbort(o.signal) as never;
+    else opts.capture!.rrm = (o) => waitAbort(o.signal) as never;
+    let presses = 0;
+    // Profile flow press 1; the Resource Monitor loop's first press is 2.
+    const failAt = phase === 'profile' ? 1 : 2;
+    opts.device = { ...opts.device, keypress: async () => { if (++presses === failAt) throw new Error('device gone'); } };
+    const started = Date.now();
+    await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed');
+    assert.equal(aborted, true, phase);
+    assert.ok(Date.now() - started < 5000, `${phase}: the capture was not waited out`);
+  }
+});
+
+test('compareBuilds: a scene_timeout leaves out an ECP error that later answers replaced', async () => {
+  const { opts } = options({ repeats: 1, sceneTimeoutMs: 600, now: Date.now });
+  const dev = fakeDevice(0).device;
+  let polls = 0;
+  opts.device = { ...dev, ecp: async (p: string, m?: 'GET' | 'POST') => {
+    if (p === 'query/sgnodes/roots') {
+      polls++;
+      if (polls === 1) throw Object.assign(new Error('ECP answered 403'), { code: 'other' });
+      return '<sgnodes><Root_Nodes node-count="0"></Root_Nodes></sgnodes>';
+    }
+    return dev.ecp(p, m);
+  } };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && !/last error/.test(e.message) && /last: 0 root nodes/.test(e.message));
 });
