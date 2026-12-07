@@ -808,3 +808,46 @@ test('compareBuilds: a scene_timeout leaves out an ECP error that later answers 
   } };
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && !/last error/.test(e.message) && /last: 0 root nodes/.test(e.message));
 });
+
+/** The fake device with a player: each deep link starts content, Back stops it. */
+function playerOptions(over: Partial<CompareBuildsOptions> = {}) {
+  const { opts, calls } = options({
+    flow: { name: 'vod', steps: [{ play: { contentId: 'movie=1', mediaType: 'movie' }, metric: 'vod_start_ms', everyMs: 100 }, { press: 'Back' }] },
+    ...over,
+  });
+  const inner = opts.device;
+  let pos: number | undefined;
+  opts.device = {
+    ...inner,
+    keypress: async (k) => { if (k === 'Back') pos = undefined; return inner.keypress(k); },
+    ecp: async (p, m) => {
+      if (p.startsWith('input?')) pos = 0;
+      if (p !== 'query/media-player') return inner.ecp(p, m);
+      return pos === undefined ? '<player state="close"/>' : `<player state="play"><position>${(pos += 100)} ms</position><duration>90000 ms</duration></player>`;
+    },
+  };
+  // The profile must outlast the flow's polls.
+  const bsprof = opts.capture!.bsprof!;
+  opts.capture!.bsprof = async (o) => { await new Promise((r) => setTimeout(r, 400)); return bsprof(o); };
+  return { opts, calls };
+}
+
+test('compareBuilds reports a play step start time, without a verdict by default', async () => {
+  const { opts } = playerOptions({ repeats: 1 });
+  const { report, repeats } = await compareBuilds(opts);
+  for (const r of repeats) assert.ok(r.metrics.vod_start_ms >= 90 && r.metrics.vod_start_ms < 5_000, String(r.metrics.vod_start_ms));
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.reportOnly.map((r) => r.metric).sort(), ['rrm_texture_bytes_peak', 'vod_start_ms']);
+  assert.ok(!report.rows.some((r) => r.metric === 'vod_start_ms'));
+});
+
+test('compareBuilds gates a start time when the caller passes its own reportOnly', async () => {
+  const { opts } = playerOptions({ repeats: 1, reportOnly: {} });
+  const { report } = await compareBuilds(opts);
+  assert.ok(report.rows.some((r) => r.metric === 'vod_start_ms'));
+});
+
+test('compareBuilds: a channel that never plays the content fails the flow, not the verdict', async () => {
+  const { opts } = options({ repeats: 1, flow: { name: 'vod', steps: [{ play: { contentId: 'movie=1', mediaType: 'movie' }, timeoutMs: 300, everyMs: 100 }] } });
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /content to play/.test(e.message));
+});

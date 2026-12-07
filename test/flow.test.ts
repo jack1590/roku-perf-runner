@@ -162,3 +162,64 @@ test('validateFlow caps the number of steps', () => {
 test('validateFlow refuses a flow with no steps', () => {
   assert.throws(() => validateFlow({ name: 'x', steps: [] }), { code: 'bad_flow' });
 });
+
+const playing = (position: number, duration = 3_450_299) => `<player state="play" error="false"><position>${position} ms</position><duration>${duration} ms</duration><is_live blocked="false">false</is_live></player>`;
+const closed = '<player state="close" error="false"/>';
+/** Media-player answers in order; the last one repeats. */
+const script = (...xs: (string | Error)[]) => () => {
+  const x = xs.length > 1 ? (xs.shift() as string | Error) : xs[0];
+  if (x instanceof Error) throw x;
+  return x;
+};
+const LINK = { contentId: 'series=series:a:1|episode=3', mediaType: 'episode' };
+
+test('play sends the deep link, waits until content moves, and records the start time', async () => {
+  const f = fake({ mediaState: script(closed, closed, '<player state="buffer"/>', playing(500), playing(500), playing(750)) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ wait: 1000 }, { play: LINK, metric: 'vod_start_ms' }] }, f.opts);
+  assert.equal(r.ok, true, r.steps.at(-1)?.error);
+  assert.deepEqual(f.calls.slice(0, 2), ['GET query/media-player', 'POST input?contentId=series%3Dseries%3Aa%3A1%7Cepisode%3D3&mediaType=episode']);
+  // Five polls after the link, 250 ms apart. The stuck position (500, 500) does not count.
+  assert.deepEqual(r.metrics, { vod_start_ms: 1000 });
+});
+
+test('play does not take a splash video for content, and fails with the last state', async () => {
+  let pos = 0;
+  const f = fake({ mediaState: () => playing((pos += 100), 3029) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, metric: 'vod_start_ms', timeoutMs: 2000 }, { press: 'Back' }] }, f.opts);
+  assert.equal(r.ok, false);
+  assert.match(r.steps[0].error ?? '', /timeout after 2000 ms waiting for content to play \(last: play, no content\)/);
+  assert.deepEqual(r.metrics, {});
+  assert.ok(!f.calls.includes('key Back'));
+});
+
+test('play refuses to start while other content plays, without sending the link', async () => {
+  const f = fake({ mediaState: () => playing(60_000) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK }] }, f.opts);
+  assert.match(r.steps[0].error ?? '', /content already plays/);
+  assert.ok(!f.calls.some((c) => c.startsWith('POST')));
+});
+
+test('play retries a failed poll, before and after the link', async () => {
+  const f = fake({ mediaState: script(new Error('502'), closed, new Error('502'), playing(10), new Error('502'), playing(20)) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, metric: 'vod_start_ms' }] }, f.opts);
+  assert.equal(r.ok, true, r.steps[0].error);
+  assert.deepEqual(r.metrics, { vod_start_ms: 750 });
+});
+
+test('play: a position from before a stall does not count as movement', async () => {
+  const f = fake({ mediaState: script(closed, playing(10), '<player state="buffer"/>', playing(20), playing(30)) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, metric: 'vod_start_ms' }] }, f.opts);
+  assert.deepEqual(r.metrics, { vod_start_ms: 750 });
+});
+
+test('validateFlow refuses bad play steps', () => {
+  const bad: unknown[] = [
+    { play: 'x' }, { play: {} }, { play: { contentId: 'a' } }, { play: { contentId: '', mediaType: 'movie' } },
+    { play: { contentId: 'a'.repeat(513), mediaType: 'movie' } }, { play: { contentId: 'a\nb', mediaType: 'movie' } }, { play: { contentId: 'a', mediaType: 'mo/vie' } },
+    { play: { ...LINK, extra: 'x' } }, { play: LINK, timeoutMs: 0 }, { play: LINK, everyMs: 10 }, { play: LINK, times: 2 },
+    { play: LINK, metric: 'start' }, { play: LINK, metric: 'rrm_x_ms' }, { play: LINK, metric: 'bsprof_x_ms' }, { play: LINK, metric: 'a|b_ms' },
+  ];
+  for (const s of bad) assert.throws(() => validateFlow({ name: 'x', steps: [s] }), { code: 'bad_flow' }, JSON.stringify(s));
+  assert.throws(() => validateFlow({ name: 'x', steps: [{ play: LINK, metric: 'a_ms' }, { play: LINK, metric: 'a_ms' }] }), { code: 'bad_flow' });
+  validateFlow({ name: 'x', steps: [{ play: LINK, metric: 'vod_start_ms' }, { play: LINK, metric: 'live_start_ms' }] });
+});

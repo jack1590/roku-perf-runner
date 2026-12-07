@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeAppId, mediaState, sceneRootCount } from '../src/ecp.js';
+import { activeAppId, contentPosition, mediaState, sceneRootCount } from '../src/ecp.js';
 
 test('activeAppId reads the app id, and nothing on the Home screen', () => {
   const dev = '<?xml version="1.0" encoding="UTF-8" ?>\n<active-app>\n\t<app id="dev" type="appl" version="4.55.0">App</app>\n</active-app>\n';
@@ -69,4 +69,25 @@ test('sceneRootCount: garbage, truncated, huge and non-string input give undefin
   const started = Date.now();
   assert.equal(sceneRootCount('<Root_Nodes a="b">'.repeat(200_000)), undefined);
   assert.ok(Date.now() - started < 1_000, 'Root_Nodes reader took too long');
+});
+
+const player = (state: string, position: number, duration: number, live = false) =>
+  `<?xml version="1.0" encoding="UTF-8" ?>\n<player state="${state}" error="false">\n\t<plugin id="dev" name="App" />\n\t<position>${position} ms</position>\n\t<duration>${duration} ms</duration>\n\t<is_live blocked="false">${live}</is_live>\n</player>`;
+
+test('contentPosition reads the position of playing content, not of a splash video', () => {
+  assert.equal(contentPosition(player('play', 1055, 3_450_299)), 1055);
+  assert.equal(contentPosition(player('play', 7173, 9_000, true)), 7173); // live with a short window
+  assert.equal(contentPosition(player('play', 2986, 3029)), undefined); // a 3 s splash
+  for (const state of ['buffer', 'startup', 'pause', 'close']) assert.equal(contentPosition(player(state, 1055, 3_450_299)), undefined);
+  assert.equal(contentPosition('<player state="close" error="false"><plugin id="native-ui"/></player>'), undefined);
+});
+
+test('contentPosition returns undefined for garbage, truncated, inflated and huge input', () => {
+  const ok = player('play', 1055, 3_450_299);
+  for (const x of ['', '<player state="play">', ok.slice(0, ok.indexOf('</position>')), ok.replace('1055', '9'.repeat(40)), ok.replace('1055', '-5'), undefined, null, 5, {}]) {
+    assert.equal(contentPosition(x as string), undefined);
+  }
+  const started = Date.now();
+  assert.equal(contentPosition('<player state="play"><position>'.repeat(100_000)), undefined);
+  assert.ok(Date.now() - started < 1_000);
 });
