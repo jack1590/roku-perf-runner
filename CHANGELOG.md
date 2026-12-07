@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+The `play` step has not run on a Cloud Device yet: only its unit tests and a probe with the same deep links have. Treat playback verdicts as advisory until an A/A of your flow gives `same` for every gated metric.
+
 ### Added
 - The `play` flow step: sends a deep link to the running channel and waits until content plays (live, or longer than `minDurationMs`, default 10 s; not a splash video or an error screen). With `metric`, `runFlow` returns its start time, and `compareBuilds` compares it (the median of the loops on the install without the profiler), report-only by default. Also `contentPosition` and `playerSettled`.
 - `runFlow` option `signal`: stops a step that polls.

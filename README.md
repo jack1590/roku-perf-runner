@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.2.x (M1: compare two builds). Flows, metrics, the report, `compareBuilds` and the CLI work; M2 (first consumer) is next (see `docs/ROADMAP.md`).
+Status: 0.3.x. Flows, metrics, the report, `compareBuilds` and the CLI work. The `play` step is new and has not run on a Cloud Device yet. M2 (first consumer) is in progress (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -33,6 +33,22 @@ A flow is a name and a list of 1 to 200 steps. Each step has exactly one action.
 | `{ wait: 1000 }` | Waits a fixed time in ms. |
 | `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. The step fails (its `error` starts with `timeout after`) after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
 | `{ play: { contentId: 'movie=1', mediaType: 'movie' }, metric?: 'vod_start_ms', minDurationMs?: 10000, timeoutMs?: 60000, everyMs?: 250 }` | Waits up to 10 s for earlier playback to stop, sends the deep link to the running channel (ECP `input`), and waits until content plays: live or longer than `minDurationMs`, with a position that moves. A splash video or an error screen does not count. ECP can't tell which video plays: a separate ad or an autoplay preview longer than `minDurationMs` does count, so raise it (up to 600000) for long content. `timeoutMs` covers the whole step. `metric` names the start time, from the link to the poll that saw the position move. |
+
+A playback flow that can loop. `compareBuilds` runs it again and again, so it must stop what it started:
+
+```json
+{
+  "name": "vod",
+  "steps": [
+    { "wait": 12000 },
+    { "play": { "contentId": "movie=1", "mediaType": "movie" }, "metric": "vod_start_ms", "minDurationMs": 600000 },
+    { "wait": 20000 },
+    { "press": "Back" }
+  ]
+}
+```
+
+The first `wait` lets the channel reach its Home screen after a launch. `minDurationMs: 600000` is for live or a title longer than 10 min; lower it for a shorter one. Set `profileSeconds` (`--profile-seconds`) above the launch plus the flow's whole length: 90 leaves this one about 55 s for the launch and the start of playback. Raise it for a slower channel.
 
 ```js
 import { RceClient } from 'roku-rce';
