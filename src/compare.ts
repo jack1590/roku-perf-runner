@@ -287,8 +287,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     if (o.device.deleteDevChannel) await o.device.deleteDevChannel();
     await o.device.install(zip, fileName);
   };
-  const run = async (f: Flow) => {
-    const r = await runFlow(o.device, f);
+  const run = async (f: Flow, signal?: AbortSignal) => {
+    const r = await runFlow(o.device, f, { signal });
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
     return r;
   };
@@ -353,20 +353,32 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const profAbort = new AbortController();
     const capStart = Date.now();
     let profEnded: number | undefined;
+    // The capture ends by closing the channel: a step that still polls would wait for nothing.
+    const flowStop = new AbortController();
     const capture = profile(bsprofPath, profAbort.signal).finally(() => {
       profEnded = Date.now();
+      flowStop.abort();
     });
     capture.catch(() => {});
+    const exitedEarly = (endedAt: number) => endedAt - capStart < profileSeconds * 900;
+    const exited = (endedAt: number) => new RunnerError('channel_exited', `the channel exited ${Math.round((endedAt - capStart) / 1000)} s into the ${profileSeconds} s profile, during the flow`);
     let flowEnded: number;
-    let sceneAt: number;
+    let sceneAt: number | undefined;
     try {
       await waitForScene();
       sceneAt = Date.now();
-      await run(flow);
+      await run(flow, flowStop.signal);
       flowEnded = Date.now();
     } catch (e) {
+      const endedAt = profEnded;
       profAbort.abort(); // a failed flow must not wait out the whole capture
-      throw e;
+      if (endedAt === undefined || sceneAt === undefined || !(e instanceof RunnerError && e.code === 'flow_failed')) throw e;
+      // The profile ended under the flow, so the flow's own error is only what it saw of that.
+      await capture; // a capture that broke says why itself
+      if (exitedEarly(endedAt)) throw exited(endedAt);
+      // With most of the profile to itself, the flow would fail the same way again: no retry for that.
+      const late = endedAt - sceneAt < profileSeconds * 800;
+      throw new RunnerError(late ? 'profile_too_short' : 'flow_failed', `the ${profileSeconds} s profile ended first${late ? ', after a late scene' : ': raise profileSeconds if the content does play'} (${e.message})`);
     } finally {
       await capture.catch(() => {}); // never leave the capture streaming behind a failure
     }
@@ -374,9 +386,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     if (profEnded === undefined || profEnded < flowEnded) {
       // The stream ended before its time while the flow still ran: the channel exited (a crash).
       // A retry would only crash again.
-      if (profEnded !== undefined && profEnded - capStart < profileSeconds * 900) {
-        throw new RunnerError('channel_exited', `the channel exited ${Math.round((profEnded - capStart) / 1000)} s into the ${profileSeconds} s profile, during the flow`);
-      }
+      if (profEnded !== undefined && exitedEarly(profEnded)) throw exited(profEnded);
       // A flow longer than the profile fails the same way every time: no retry for that.
       if (flowEnded - sceneAt >= profileSeconds * 1000) {
         throw new RunnerError('bad_input', `the flow alone takes ${Math.round((flowEnded - sceneAt) / 1000)} s: raise profileSeconds (now ${profileSeconds})`);

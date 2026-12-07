@@ -42,18 +42,36 @@ export function sceneRootCount(xml: string): number | undefined {
   return v === undefined ? undefined : Number(v);
 }
 
-// A splash or a bumper is shorter than this; content, ads included, is longer.
+// ponytail: any video longer than this counts as content, so a long ad or an autoplay preview does too;
+// a flow raises it with `minDurationMs`. Nothing in ECP ties a stream to the link that asked for it.
 const MIN_CONTENT_MS = 10_000;
+
+const ms = (s: string, tag: 'position' | 'duration') => {
+  const v = new RegExp(`<${tag}>(\\d{1,12}) ms</${tag}>`).exec(s)?.[1];
+  return v === undefined ? undefined : Number(v);
+};
+const isLive = (s: string) => /<is_live(?: blocked="[a-z]{1,8}")?>true<\/is_live>/.test(s);
 
 /**
  * The position in ms from `query/media-player` while content plays: state `play`, and live or longer
- * than 10 s. Undefined otherwise: a channel can report `play` for its splash video long after it ended.
+ * than `minDurationMs` (default 10 s). Undefined otherwise: a channel can report `play` for its splash
+ * video long after it ended.
  */
-export function contentPosition(xml: string): number | undefined {
+export function contentPosition(xml: string, minDurationMs = MIN_CONTENT_MS): number | undefined {
   if (mediaState(xml) !== 'play') return undefined;
   const s = xml.slice(0, MAX_XML);
-  const position = /<position>(\d{1,12}) ms<\/position>/.exec(s)?.[1];
-  const duration = /<duration>(\d{1,12}) ms<\/duration>/.exec(s)?.[1];
-  const live = /<is_live(?: blocked="[a-z]{1,8}")?>true<\/is_live>/.test(s);
-  return position !== undefined && (live || Number(duration ?? 0) > MIN_CONTENT_MS) ? Number(position) : undefined;
+  return isLive(s) || (ms(s, 'duration') ?? 0) > minDurationMs ? ms(s, 'position') : undefined;
+}
+
+/**
+ * Whether `query/media-player` says nothing is playing or loading: an ended state, or a splash video
+ * still on `play`. False for an answer it can't read.
+ */
+export function playerSettled(xml: string): boolean {
+  const state = mediaState(xml);
+  if (state === undefined) return false;
+  if (['close', 'stop', 'none', 'finished', 'error'].includes(state)) return true;
+  if (state !== 'play' && state !== 'pause') return false;
+  const s = xml.slice(0, MAX_XML);
+  return !isLive(s) && (ms(s, 'duration') ?? Infinity) <= MIN_CONTENT_MS;
 }

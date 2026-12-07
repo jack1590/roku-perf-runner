@@ -192,11 +192,62 @@ test('play does not take a splash video for content, and fails with the last sta
   assert.ok(!f.calls.includes('key Back'));
 });
 
-test('play refuses to start while other content plays, without sending the link', async () => {
-  const f = fake({ mediaState: () => playing(60_000) });
-  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK }] }, f.opts);
-  assert.match(r.steps[0].error ?? '', /content already plays/);
-  assert.ok(!f.calls.some((c) => c.startsWith('POST')));
+test('play waits for earlier content to stop, and never sends the link over it', async () => {
+  const stops = fake({ mediaState: script(playing(60_000), '<player state="buffer"/>', closed, playing(10), playing(20)) });
+  const r = await runFlow(stops.device, { name: 'vod', steps: [{ play: LINK, metric: 'vod_start_ms' }] }, stops.opts);
+  assert.deepEqual(r.metrics, { vod_start_ms: 250 }); // from the link, not from the wait before it
+  assert.equal(stops.calls.findIndex((c) => c.startsWith('POST')), 3);
+
+  const paused = playing(60_000).replace('"play"', '"pause"');
+  for (const x of [playing(60_000), paused, '<player state="buffer"/>', '', '<html>502</html>']) {
+    const f = fake({ mediaState: () => x });
+    const bad = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK }] }, f.opts);
+    assert.match(bad.steps[0].error ?? '', /timeout after 10000 ms waiting for earlier playback to stop/, x);
+    assert.ok(!f.calls.some((c) => c.startsWith('POST')), x);
+  }
+});
+
+test('play: the whole step keeps to its timeout', async () => {
+  const f = fake({ mediaState: script(...Array(20).fill(new Error('502')), closed) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, timeoutMs: 20_000 }] }, f.opts);
+  assert.match(r.steps[0].error ?? '', /timeout after 20000 ms waiting for content to play/);
+  assert.equal(f.time(), 20_000);
+});
+
+test('play: the start time includes sending the link', async () => {
+  const f = fake({ mediaState: script(closed, playing(10), playing(20)) });
+  const { ecp } = f.device;
+  f.device.ecp = async (p, m) => { if (m === 'POST') await f.opts.sleep(400); return ecp(p, m); };
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, metric: 'vod_start_ms' }] }, f.opts);
+  assert.deepEqual(r.metrics, { vod_start_ms: 650 });
+});
+
+test('play: a poll that never answers ends at the timeout', async () => {
+  const f = fake({ mediaState: () => closed });
+  const { ecp } = f.device;
+  let sent = false;
+  f.device.ecp = (p, m) => { if (m === 'POST') sent = true; return sent && m !== 'POST' ? new Promise(() => {}) : ecp(p, m); };
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, timeoutMs: 50 }] });
+  assert.match(r.steps[0].error ?? '', /timeout after 50 ms waiting for content to play/);
+});
+
+test('play: minDurationMs keeps an ad from counting', async () => {
+  let pos = 0;
+  const f = fake({ mediaState: () => (f.calls.some((c) => c.startsWith('POST')) ? playing((pos += 100), 30_000) : closed) });
+  const r = await runFlow(f.device, { name: 'vod', steps: [{ play: LINK, minDurationMs: 600_000, timeoutMs: 2000 }] }, f.opts);
+  assert.match(r.steps[0].error ?? '', /last: play, no content/);
+});
+
+test('a signal stops a step that polls, with what it last saw, and no later step runs', async () => {
+  for (const step of [{ play: LINK }, { until: { mediaState: 'play' } }] as const) {
+    const stop = new AbortController();
+    let polls = 0;
+    const f = fake({ mediaState: () => { if (++polls === 4) stop.abort(); return closed; } });
+    const r = await runFlow(f.device, { name: 'x', steps: [step, { press: 'Back' }] }, { ...f.opts, signal: stop.signal });
+    assert.match(r.steps[0].error ?? '', /^stopped while waiting for .*last: close/);
+    assert.equal(polls, 4);
+    assert.ok(!f.calls.includes('key Back'));
+  }
 });
 
 test('play retries a failed poll, before and after the link', async () => {
@@ -216,7 +267,7 @@ test('validateFlow refuses bad play steps', () => {
   const bad: unknown[] = [
     { play: 'x' }, { play: {} }, { play: { contentId: 'a' } }, { play: { contentId: '', mediaType: 'movie' } },
     { play: { contentId: 'a'.repeat(513), mediaType: 'movie' } }, { play: { contentId: 'a\nb', mediaType: 'movie' } }, { play: { contentId: 'a', mediaType: 'mo/vie' } },
-    { play: { ...LINK, extra: 'x' } }, { play: LINK, timeoutMs: 0 }, { play: LINK, everyMs: 10 }, { play: LINK, times: 2 },
+    { play: { ...LINK, extra: 'x' } }, { play: LINK, timeoutMs: 0 }, { play: LINK, minDurationMs: -1 }, { play: LINK, minDurationMs: 600_001 }, { play: LINK, everyMs: 10 }, { play: LINK, times: 2 },
     { play: LINK, metric: 'start' }, { play: LINK, metric: 'rrm_x_ms' }, { play: LINK, metric: 'bsprof_x_ms' }, { play: LINK, metric: 'a|b_ms' },
   ];
   for (const s of bad) assert.throws(() => validateFlow({ name: 'x', steps: [s] }), { code: 'bad_flow' }, JSON.stringify(s));

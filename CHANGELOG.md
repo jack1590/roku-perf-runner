@@ -5,7 +5,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- The `play` flow step: sends a deep link to the running channel and waits until its content plays (not a splash video or an error screen). With `metric`, `runFlow` returns its start time in `FlowResult.metrics`, and `compareBuilds` compares it (the median of the loops on the install without the profiler), report-only by default. Also `contentPosition`.
+- The `play` flow step: sends a deep link to the running channel and waits until content plays (live, or longer than `minDurationMs`, default 10 s; not a splash video or an error screen). With `metric`, `runFlow` returns its start time, and `compareBuilds` compares it (the median of the loops on the install without the profiler), report-only by default. Also `contentPosition` and `playerSettled`.
+- `runFlow` option `signal`: stops a step that polls.
+
+### Changed
+- `FlowResult` has a new field, `metrics`. Code that builds a `FlowResult` itself must add it.
+- `compareBuilds` stops a polling step when the profile ends under it, and says so: `channel_exited`, `profile_too_short` (tried once more) or `flow_failed`, instead of waiting out the step's own timeout.
 
 ## [0.2.1] - 2026-12-04
 

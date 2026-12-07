@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeAppId, contentPosition, mediaState, sceneRootCount } from '../src/ecp.js';
+import { activeAppId, contentPosition, mediaState, playerSettled, sceneRootCount } from '../src/ecp.js';
 
 test('activeAppId reads the app id, and nothing on the Home screen', () => {
   const dev = '<?xml version="1.0" encoding="UTF-8" ?>\n<active-app>\n\t<app id="dev" type="appl" version="4.55.0">App</app>\n</active-app>\n';
@@ -90,4 +90,17 @@ test('contentPosition returns undefined for garbage, truncated, inflated and hug
   const started = Date.now();
   assert.equal(contentPosition('<player state="play"><position>'.repeat(100_000)), undefined);
   assert.ok(Date.now() - started < 1_000);
+});
+
+test('contentPosition takes a minimum length, which live ignores', () => {
+  assert.equal(contentPosition(player('play', 1055, 30_000), 600_000), undefined); // a 30 s ad
+  assert.equal(contentPosition(player('play', 1055, 3_450_299), 600_000), 1055);
+  assert.equal(contentPosition(player('play', 1055, 108_000, true), 600_000), 1055);
+});
+
+test('playerSettled: closed, stopped or a finished splash; never loading, content or an unreadable answer', () => {
+  for (const x of ['<player state="close" error="false"/>', '<player state="stop"/>', player('play', 2986, 3029), player('close', 5, 3_450_299)]) assert.equal(playerSettled(x), true, x);
+  for (const x of ['', '<html>502</html>', '<player state="buffer"/>', '<player state="startup"/>', '<player state="open"/>', player('play', 5, 3_450_299), player('pause', 5, 3_450_299), player('pause', 5, 9_000, true)]) {
+    assert.equal(playerSettled(x), false, x);
+  }
 });
