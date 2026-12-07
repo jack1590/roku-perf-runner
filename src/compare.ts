@@ -467,10 +467,9 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
 
   const records: RepeatRecord[] = [];
   let longestMs = 0;
-  // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): two scene
-  // waits, the profile, the Resource Monitor session with its longest flush wait (`FLUSH_WAIT_S`), and
-  // 120 s for two installs, two launches, 503 retries and polling.
-  // Without a profile, half of that: one install, one launch and one scene wait.
+  // An estimate of a whole build and repeat, not a bound (the last flow loop can run on): the profile, the
+  // Resource Monitor session with its longest flush wait (`FLUSH_WAIT_S`), and for each install (a second
+  // one only for a profile) a scene wait and 60 s for the install, the launch, 503 retries and polling.
   const installs = profileSeconds > 0 ? 2 : 1;
   const fullTryMs = (profileSeconds + rrmSeconds + FLUSH_WAIT_S + 60 * installs) * 1000 + installs * sceneTimeoutMs;
   // A Cloud Device just booted sometimes runs no BrightScript on its first launches (live runs
