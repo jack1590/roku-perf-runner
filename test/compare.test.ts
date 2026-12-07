@@ -939,3 +939,12 @@ test('compareBuilds gives up on an install after 4 tries, and at once on an erro
     assert.equal(n, tries, error.message);
   }
 });
+
+test('compareBuilds does not retry an install past the deadline', async () => {
+  const { opts } = options({ repeats: 1, installRetryMs: 60_000 });
+  opts.deadlineMs = opts.now!() + 30_000;
+  let n = 0;
+  opts.device.install = async () => { n++; throw gone(); };
+  await assert.rejects(compareBuilds(opts), /503/);
+  assert.equal(n, 1);
+});

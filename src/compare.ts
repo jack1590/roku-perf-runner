@@ -301,7 +301,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
         await o.device.install(zip, fileName);
         return;
       } catch (e) {
-        if (attempt >= INSTALL_TRIES || !unreachable(e)) throw e;
+        const tooLate = o.deadlineMs !== undefined && now() + installRetryMs > o.deadlineMs;
+        if (attempt >= INSTALL_TRIES || tooLate || !unreachable(e)) throw e;
         log('install retry', { file: fileName, attempt, reason: errorText(e) });
         await sleep(installRetryMs);
       }
