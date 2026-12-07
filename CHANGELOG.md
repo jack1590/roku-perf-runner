@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- `compareBuilds` tries an install up to 4 times when the device can't be reached (502, 503, 504 or a network error), `installRetryMs` apart (default 5 s). One 503 from the installer used to end the comparison.
+
 ## [0.3.0] - 2026-12-07
 
 The `play` step has not run on a Cloud Device yet: only its unit tests and a probe with the same deep links have. Treat playback verdicts as advisory until an A/A of your flow gives `same` for every gated metric.

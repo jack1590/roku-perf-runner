@@ -20,6 +20,12 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // What fflate uses for names flagged UTF-8.
 const FFLATE_UTF8 = new TextDecoder();
 const SCENE_POLL_MS = 5_000;
+const INSTALL_TRIES = 4;
+/** The device or its gateway could not be reached: the same request may work in a moment. */
+const unreachable = (e: unknown) => {
+  const { status, code } = (e ?? {}) as { status?: unknown; code?: unknown };
+  return status === 502 || status === 503 || status === 504 || code === 'network';
+};
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
 /** Why a start time gets no verdict by default. */
@@ -83,6 +89,8 @@ export interface CompareBuildsOptions {
   log?: (event: string, data: Record<string, unknown>) => void;
   /** The clock for flow windows and RCE minutes; must match the clock of Resource Monitor timestamps (the host running it). */
   now?: () => number;
+  /** Pause before an install is tried again. Default 5000. */
+  installRetryMs?: number;
   /** Stand-ins for roku-perf's captures, for tests. */
   capture?: { bsprof?: typeof captureBsprof; rrm?: typeof captureResourceMonitor };
 }
@@ -263,11 +271,13 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const sceneTimeoutMs = o.sceneTimeoutMs ?? DEFAULT_SCENE_MS;
   const warmUpMs = o.warmUpMs ?? 240_000;
   const thresholdPct = o.thresholdPct ?? 5;
+  const installRetryMs = o.installRetryMs ?? 5_000;
   if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');
   if (!APP_ID.test(channelId)) throw new RunnerError('bad_input', 'channelId must be an app id such as dev');
   if (!intIn(profileSeconds, 1, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds and rrmSeconds must be whole seconds 1..600');
   if (!intIn(sceneTimeoutMs, 1, 600_000)) throw new RunnerError('bad_input', 'sceneTimeoutMs must be 1..600000');
   if (!intIn(warmUpMs, 0, 600_000)) throw new RunnerError('bad_input', 'warmUpMs must be 0..600000');
+  if (!intIn(installRetryMs, 0, 60_000)) throw new RunnerError('bad_input', 'installRetryMs must be 0..60000');
   if (o.deadlineMs !== undefined && !Number.isFinite(o.deadlineMs)) throw new RunnerError('bad_input', 'deadlineMs must be a finite epoch time');
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
@@ -284,8 +294,18 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const launch: Flow = { name: 'launch', steps: [{ launch: channelId }, { until: { activeApp: channelId }, timeoutMs: 30_000 }] };
 
   const install = async (zip: Buffer, fileName: string) => {
-    if (o.device.deleteDevChannel) await o.device.deleteDevChannel();
-    await o.device.install(zip, fileName);
+    // Deleting and installing can both be repeated, so a retry starts over.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (o.device.deleteDevChannel) await o.device.deleteDevChannel();
+        await o.device.install(zip, fileName);
+        return;
+      } catch (e) {
+        if (attempt >= INSTALL_TRIES || !unreachable(e)) throw e;
+        log('install retry', { file: fileName, attempt, reason: errorText(e) });
+        await sleep(installRetryMs);
+      }
+    }
   };
   const run = async (f: Flow, signal?: AbortSignal) => {
     const r = await runFlow(o.device, f, { signal });
