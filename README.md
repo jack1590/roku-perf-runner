@@ -48,7 +48,7 @@ A playback flow that can loop. `compareBuilds` runs it again and again, so it mu
 }
 ```
 
-The first `wait` lets the channel reach its Home screen after a launch. Set `profileSeconds` (`--profile-seconds`) above the flow's whole length, start time included: 90 fits this one.
+The first `wait` lets the channel reach its Home screen after a launch. `minDurationMs: 600000` is for live or a title longer than 10 min; lower it for a shorter one. Set `profileSeconds` (`--profile-seconds`) above the flow's whole length, start time included: 90 fits this one.
 
 ```js
 import { RceClient } from 'roku-rce';
