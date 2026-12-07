@@ -32,9 +32,10 @@ A flow is a name and a list of 1 to 200 steps. Each step has exactly one action.
 | `{ press: 'Down', times?: 3, gapMs?: 250 }` | Presses a remote key `times` times (1 to 50), `gapMs` apart. `Lit_a` types one character. |
 | `{ wait: 1000 }` | Waits a fixed time in ms. |
 | `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. The step fails (its `error` starts with `timeout after`) after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
+| `{ open: { contentId: 'section=home', mediaType: 'special' } }` | Sends the deep link to the running channel (ECP `input`) and goes on at once. It opens a page, or leaves one that keeps playing after Back, such as a live guide. |
 | `{ play: { contentId: 'movie=1', mediaType: 'movie' }, metric?: 'vod_start_ms', minDurationMs?: 10000, timeoutMs?: 60000, everyMs?: 250 }` | Waits up to 10 s for earlier playback to stop, sends the deep link to the running channel (ECP `input`), and waits until content plays: live or longer than `minDurationMs`, with a position that moves. A splash video or an error screen does not count. ECP can't tell which video plays: a separate ad or an autoplay preview longer than `minDurationMs` does count, so raise it (up to 600000) for long content. `timeoutMs` covers the whole step. `metric` names the start time, from the link to the poll that saw the position move. |
 
-A playback flow that can loop. `compareBuilds` runs it again and again, so it must stop what it started:
+A playback flow that can loop. `compareBuilds` runs it again and again, so it must stop what it started (with Back, or with `open` to another page if Back leaves the video playing):
 
 ```json
 {

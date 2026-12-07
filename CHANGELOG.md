@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- The `open` flow step: sends a deep link to the running channel and goes on, to open a page or to leave one that keeps playing after Back.
 - `profileSeconds: 0` (`--profile-seconds 0`) skips the profiler, for a flow it slows too much, such as starting playback on a large channel. The report then owes no profiler metrics, and `RepeatRecord.bsprofPath` is undefined.
 
 ### Changed

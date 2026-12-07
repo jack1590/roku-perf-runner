@@ -6,7 +6,8 @@ The first comparisons of a real, large channel (2026-12-07) ended without a repo
 2. **Profiles of a channel with Instant Resume:** a profile is complete only once the channel exits, and the capture ends it with Home. With `sdk_instant_resume=1`, Home only suspends the channel, so the file never closed and gave no metrics. The profile install now leaves that key out; the plain install keeps it.
 3. **No line data in profiles:** the totals don't use it, and collecting it slows the channel and grows the file.
 4. **`profileSeconds: 0` skips the profiler:** it made the channel at least 4 times slower to start playback on a Premiere, also with memory data off or a sample ratio down to 0.001. Such a flow is compared on Resource Monitor metrics and start times only, with one install per build and repeat.
+5. **`open` step:** Back does not stop a live channel shown in a guide, and a key sequence through the guide's menus failed in one loop of a live comparison with 0.3.1-rc.1. A deep link to another page stopped it in 0.4 s, 4 times of 4. `open` sends a link like `play`, with the same checks, and waits for nothing.
 
-Tests (no Run): retries of an install and a delete, errors that are not retried, a device that never comes back and the deadline; the manifest of both installs; a comparison without the profiler.
+Tests (no Run): retries of an install and a delete, errors that are not retried, a device that never comes back and the deadline; the manifest of both installs; a comparison without the profiler; the `open` step and bad ones.
 
 Live proof: the first consumer's comparison with a pre-release, before 0.3.1.
