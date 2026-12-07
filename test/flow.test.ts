@@ -263,6 +263,19 @@ test('play: a position from before a stall does not count as movement', async ()
   assert.deepEqual(r.metrics, { vod_start_ms: 750 });
 });
 
+test('a stopped poll that never answers leaves no timer behind', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+  const stop = new AbortController();
+  const f = fake();
+  f.device.ecp = () => new Promise(() => {});
+  const before = timers();
+  const run = runFlow(f.device, { name: 'x', steps: [{ play: LINK }] }, { ...f.opts, signal: stop.signal });
+  assert.equal(timers(), before + 1);
+  stop.abort();
+  assert.match((await run).steps[0].error ?? '', /^stopped while waiting for earlier playback to stop/);
+  assert.equal(timers(), before);
+});
+
 test('validateFlow refuses bad play steps', () => {
   const bad: unknown[] = [
     { play: 'x' }, { play: {} }, { play: { contentId: 'a' } }, { play: { contentId: '', mediaType: 'movie' } },

@@ -200,7 +200,7 @@ async function pollUntil(device: Device, p: Poll, { now, sleep }: Clock, signal?
     for (;;) {
       if (signal?.aborted) throw STOPPED;
       try {
-        const { done, saw } = p.read(await Promise.race([within(device.ecp(p.path), Math.max(deadline - now(), MIN_PROBE_MS)), stop]));
+        const { done, saw } = p.read(await within(Promise.race([device.ecp(p.path), stop]), Math.max(deadline - now(), MIN_PROBE_MS)));
         last = saw;
         if (done) return;
       } catch (e) {

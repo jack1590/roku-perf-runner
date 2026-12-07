@@ -407,6 +407,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     session.catch(() => {});
     const fromMs = now();
     // Start times come from here, never from the profiler install, which runs slower.
+    // The last loop runs to its end: unlike the profiler capture, this one never closes the channel.
     const loops: Metrics[] = [];
     try {
       // The pause lets timers run between loops, so a flow that never waits can't starve the capture.
