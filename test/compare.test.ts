@@ -912,3 +912,30 @@ test('compareBuilds: a profile capture that fails during a play step passes its 
   opts.capture!.bsprof = async () => { await new Promise((r) => setTimeout(r, 200)); throw new Error('profiler stream broke'); };
   await assert.rejects(compareBuilds(opts), /profiler stream broke/);
 });
+
+const gone = () => Object.assign(new Error('RCE answered 503 to installer plugin_install: connection termination'), { status: 503 });
+
+test('compareBuilds retries an install and a delete that the device could not be reached for', async () => {
+  const logs: string[] = [];
+  const { opts, calls } = options({ repeats: 1, installRetryMs: 1, log: (e, d) => logs.push(`${e} ${JSON.stringify(d)}`) });
+  const { install, deleteDevChannel } = opts.device;
+  let installs = 0;
+  let deletes = 0;
+  opts.device.install = async (z, n) => { if (++installs === 1) throw gone(); return install(z, n); };
+  opts.device.deleteDevChannel = async () => { if (++deletes === 2) throw Object.assign(new Error('socket hang up'), { code: 'network' }); return deleteDevChannel!(); };
+  const { repeats } = await compareBuilds(opts);
+  assert.equal(repeats.length, 2);
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 4);
+  assert.equal(logs.filter((l) => l.startsWith('install retry')).length, 2);
+  assert.match(logs.find((l) => l.startsWith('install retry')) ?? '', /503/);
+});
+
+test('compareBuilds gives up on an install after 4 tries, and at once on an error a retry would not fix', async () => {
+  for (const [error, tries] of [[gone(), 4], [Object.assign(new Error('the device did not install x'), { status: 200, code: 'install_failed' }), 1], [Object.assign(new Error('wrong dev password'), { status: 401 }), 1]] as const) {
+    const { opts } = options({ repeats: 1, installRetryMs: 1 });
+    let n = 0;
+    opts.device.install = async () => { n++; throw error; };
+    await assert.rejects(compareBuilds(opts), (e) => e === error);
+    assert.equal(n, tries, error.message);
+  }
+});
