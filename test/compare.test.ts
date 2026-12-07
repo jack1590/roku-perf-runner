@@ -101,6 +101,15 @@ test('channelVariants: one manifest with the profiler keys, one with none; other
   assert.equal(strFromU8(unzipSync(new Uint8Array(v.plain))['source/main.brs']), 'sub main()\nend sub\n');
 });
 
+test('channelVariants: the profile install exits on Home (no Instant Resume) and skips line data; the plain one keeps both as they are', () => {
+  const v = channelVariants(zipOf('title=x\r\nsdk_instant_resume=1\r\n sdk_instant_resume = 1\r\n# sdk_instant_resume notes\r\n'));
+  assert.doesNotMatch(manifestOf(v.profile), /^\s*sdk_instant_resume/m);
+  assert.match(manifestOf(v.profile), /^# sdk_instant_resume notes$/m);
+  assert.match(manifestOf(v.profile), /^bsprof_enable_lines=0$/m);
+  assert.match(manifestOf(v.profile), /^bsprof_enable_mem=1$/m);
+  assert.match(manifestOf(v.plain), /^sdk_instant_resume=1$/m);
+});
+
 test('channelVariants refuses a zip without a root manifest, and garbage', () => {
   const noManifest = Buffer.from(zipSync({ 'source/main.brs': strToU8('x') }));
   for (const z of [noManifest, Buffer.from('not a zip')]) {
@@ -174,7 +183,7 @@ test('compareBuilds: a failing flow throws flow_failed', async () => {
 test('compareBuilds refuses bad options before touching the device', async () => {
   for (const over of [
     { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
-    { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
+    { profileSeconds: -1 }, { profileSeconds: 601 }, { installRetryMs: -1 }, { installRetryMs: 60_001 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
     { reportOnly: { m: 'a | b' } }, { reportOnly: null }, { warmUpMs: -1 }, { warmUpMs: 600_001 },
   ]) {
     const { opts, calls } = options(over as never);
@@ -911,4 +920,145 @@ test('compareBuilds: a profile capture that fails during a play step passes its 
   const { opts } = neverPlays(0);
   opts.capture!.bsprof = async () => { await new Promise((r) => setTimeout(r, 200)); throw new Error('profiler stream broke'); };
   await assert.rejects(compareBuilds(opts), /profiler stream broke/);
+});
+
+const gone = () => Object.assign(new Error('RCE answered 503 to installer plugin_install: connection termination'), { status: 503 });
+
+test('compareBuilds retries an install and a delete that the device could not be reached for', async () => {
+  const logs: string[] = [];
+  const { opts, calls } = options({ repeats: 1, installRetryMs: 1, log: (e, d) => logs.push(`${e} ${JSON.stringify(d)}`) });
+  const { install, deleteDevChannel } = opts.device;
+  let installs = 0;
+  let deletes = 0;
+  opts.device.install = async (z, n) => { if (++installs === 1) throw gone(); return install(z, n); };
+  opts.device.deleteDevChannel = async () => { if (++deletes === 2) throw Object.assign(new Error('socket hang up'), { code: 'network' }); return deleteDevChannel!(); };
+  const { repeats } = await compareBuilds(opts);
+  assert.equal(repeats.length, 2);
+  assert.equal(calls.filter((c) => c.startsWith('install')).length, 4);
+  assert.equal(logs.filter((l) => l.startsWith('install retry')).length, 2);
+  assert.match(logs.find((l) => l.startsWith('install retry')) ?? '', /503/);
+});
+
+test('compareBuilds gives up on an install after 4 tries, and at once on an error a retry would not fix', async () => {
+  for (const [error, tries] of [[gone(), 4], [Object.assign(new Error('the device did not install x'), { status: 200, code: 'install_failed' }), 1], [Object.assign(new Error('wrong dev password'), { status: 401 }), 1]] as const) {
+    const { opts } = options({ repeats: 1, installRetryMs: 1 });
+    let n = 0;
+    opts.device.install = async () => { n++; throw error; };
+    await assert.rejects(compareBuilds(opts), (e) => e === error);
+    assert.equal(n, tries, error.message);
+  }
+});
+
+test('compareBuilds does not retry an install past the deadline', async () => {
+  const { opts } = options({ repeats: 1, installRetryMs: 60_000 });
+  opts.deadlineMs = opts.now!() + 30_000;
+  let n = 0;
+  opts.device.install = async () => { n++; throw gone(); };
+  await assert.rejects(compareBuilds(opts), /503/);
+  assert.equal(n, 1);
+});
+
+test('compareBuilds with profileSeconds 0 never profiles: one plain install per build, no profiler metrics owed', async () => {
+  const { opts, calls } = playerOptions({ profileSeconds: 0 });
+  opts.capture!.bsprof = async () => { throw new Error('must not profile'); };
+  const { report, repeats } = await compareBuilds(opts);
+  assert.deepEqual(calls.filter((c) => c.startsWith('install')), ['install plain', 'install plain']);
+  assert.deepEqual(report.missing, []);
+  assert.ok(repeats.every((r) => r.bsprofPath === undefined && r.metrics.vod_start_ms > 0 && !Object.keys(r.metrics).some((m) => m.startsWith('bsprof_'))));
+  assert.ok(typicalTryMs(0) < typicalTryMs(1) - 30_000); // no second install either
+});
+
+test('compareBuilds without a profile: a stalled try is repeated if one install and one scene wait still fit', async () => {
+  const { opts, calls } = options({ repeats: 1, now: Date.now, sceneTimeoutMs: 200, profileSeconds: 0, rrmSeconds: 20 });
+  opts.device = { ...fakeDevice(1_000_000).device, install: async () => void calls.push('install') };
+  // Room for the 155 s of one try without a profile, not for the 215 s that two installs would take.
+  opts.deadlineMs = Date.now() + 185_000;
+  await assert.rejects(compareBuilds(opts), { code: 'scene_timeout' });
+  assert.equal(calls.filter((c) => c === 'install').length, 2);
+});
+
+const HOME = '<active-app><app id="562859" type="home">Roku Dynamic Menu</app></active-app>';
+/** The app in front after the first `n` key presses on the plain install of `head`; `answers` come first, one per query. */
+function exitsAfter(opts: CompareBuildsOptions, n: number, front: string, answers: string[] = []) {
+  const { ecp, keypress, install } = opts.device;
+  let head = false;
+  let keys = 0;
+  opts.device.install = async (z, name) => { head = name === 'head-1-plain.zip'; return install(z, name); };
+  opts.device.keypress = async (k) => { if (head) keys++; return keypress(k); };
+  opts.device.ecp = async (p, m) => (p === 'query/active-app' && head && keys >= n ? answers.shift() ?? front : ecp(p, m));
+}
+
+test('compareBuilds: a channel that exits during the Resource Monitor loop throws channel_exited, with or without a profile', async () => {
+  for (const profileSeconds of [0, 30]) {
+    for (const front of [HOME, '<active-app><app>Roku</app></active-app>']) {
+      const { opts, calls } = options({ repeats: 1, profileSeconds }); // a flow of one key press: nothing in it polls
+      exitsAfter(opts, 1, front);
+      await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'channel_exited' && /Resource Monitor/.test(e.message), front);
+      assert.equal(calls.filter((c) => c === 'install plain').length, 2, 'no retry');
+    }
+  }
+});
+
+test('compareBuilds: a play step that fails because the channel exited says so', async () => {
+  const { opts } = options({ repeats: 1, profileSeconds: 0, flow: { name: 'vod', steps: [{ press: 'Down' }, { play: { contentId: 'a', mediaType: 'movie' }, timeoutMs: 300, everyMs: 100 }] } });
+  const { ecp } = opts.device;
+  let left = false;
+  opts.device.ecp = async (p, m) => (p === 'query/media-player' ? '<player state="close"/>' : p === 'query/active-app' && left ? HOME : ecp(p, m));
+  opts.device.keypress = async () => { left = true; };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'channel_exited' && /content to play/.test(e.message));
+});
+
+test('compareBuilds: an active-app answer it cannot read is asked again, and is never taken for a running channel', async () => {
+  const ok = options({ repeats: 1, profileSeconds: 0 });
+  exitsAfter(ok.opts, 1, '<active-app><app id="dev">F</app></active-app>', ['', '<active-app><app']);
+  assert.equal((await compareBuilds(ok.opts)).repeats.length, 2);
+  const never = options({ repeats: 1, profileSeconds: 0 });
+  exitsAfter(never.opts, 1, '');
+  await assert.rejects(compareBuilds(never.opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /still runs/.test(e.message));
+});
+
+test('compareBuilds retries 502 and 504 too, and pauses between tries', async () => {
+  for (const status of [502, 504]) {
+    const { opts } = options({ repeats: 1, profileSeconds: 0, installRetryMs: 60 });
+    const { install } = opts.device;
+    const at: number[] = [];
+    opts.device.install = async (z, n) => { at.push(Date.now()); if (at.length <= 2) throw Object.assign(new Error('x'), { status }); return install(z, n); };
+    await compareBuilds(opts);
+    assert.ok(at[1] - at[0] >= 55 && at[2] - at[1] >= 55, String(at));
+  }
+});
+
+test('compareBuilds: an install is retried only if the rest of the try still fits before the deadline', async () => {
+  const { opts } = options({ repeats: 1, profileSeconds: 0, installRetryMs: 1 });
+  opts.deadlineMs = opts.now!() + typicalTryMs(0) - 5_000; // not over yet, but a try no longer fits
+  let n = 0;
+  opts.device.install = async () => { n++; throw gone(); };
+  await assert.rejects(compareBuilds(opts), /503/);
+  assert.equal(n, 1);
+});
+
+test('compareBuilds: time lost to install retries does not count as the length of a try', async () => {
+  const { opts } = options({ repeats: 1, profileSeconds: 0, installRetryMs: 1 });
+  // A clock of its own: a failed install takes 200 s, a whole try 100 s.
+  let t = 0;
+  opts.now = () => t;
+  const { install } = opts.device;
+  let n = 0;
+  opts.device.install = async (z, name) => { if (++n === 1) { t += 200_000; throw gone(); } return install(z, name); };
+  opts.capture!.rrm = async (o) => { t += 100_000; copyFileSync(RRM, o.outFile); return { path: o.outFile, bytes: 1, flushed: true } as never; };
+  const done: string[] = [];
+  opts.onRepeat = (r) => { done.push(r.build); };
+  opts.deadlineMs = 200_000 + 100_000 + 150_000; // after base-1 there is room for 150 s, not for 300 s
+  await compareBuilds(opts);
+  assert.deepEqual(done, ['base', 'head']);
+});
+
+test('compareBuilds warms up with an install that Home really closes', async () => {
+  const { opts } = options({ repeats: 1, profileSeconds: 0, warmUpMs: 1_000, base: zipOf('title=x\nsdk_instant_resume=1\n') });
+  const { install } = opts.device;
+  const manifests: Record<string, string> = {};
+  opts.device.install = async (z, n) => { manifests[n as string] = manifestOf(z); return install(z, n); };
+  await compareBuilds(opts);
+  assert.doesNotMatch(manifests['warm-up.zip'], /sdk_instant_resume|bsprof_/);
+  assert.match(manifests['base-1-plain.zip'], /^sdk_instant_resume=1$/m);
 });

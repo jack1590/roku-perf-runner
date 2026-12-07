@@ -22,6 +22,8 @@ export type Step =
   | { press: string; times?: number; gapMs?: number }
   | { wait: number }
   | { until: Probe; timeoutMs?: number; everyMs?: number }
+  /** Sends the link to the running channel and goes on: to a page, or away from one that keeps playing. */
+  | { open: DeepLink }
   /**
    * Waits for earlier playback to stop, sends the link to the running channel, and waits until content
    * plays: live, or longer than `minDurationMs`. `metric` names its start time.
@@ -93,6 +95,7 @@ const ALLOWED: Record<string, string[]> = {
   press: ['press', 'times', 'gapMs'],
   wait: ['wait'],
   until: ['until', 'timeoutMs', 'everyMs'],
+  open: ['open'],
   play: ['play', 'metric', 'minDurationMs', 'timeoutMs', 'everyMs'],
 };
 
@@ -130,11 +133,13 @@ function checkStep(s: unknown, i: number): void {
       if (!(typeof p.mediaState === 'string' && STATE.test(p.mediaState))) fail(i, 'bad mediaState');
     } else fail(i, 'unknown probe');
   }
-  if (action === 'play') {
-    const p = s.play;
-    if (!isObject(p) || Object.keys(p).some((k) => k !== 'contentId' && k !== 'mediaType')) fail(i, 'play needs contentId and mediaType only');
+  if (action === 'play' || action === 'open') {
+    const p = s[action];
+    if (!isObject(p) || Object.keys(p).some((k) => k !== 'contentId' && k !== 'mediaType')) fail(i, `${action} needs contentId and mediaType only`);
     if (!(typeof p.contentId === 'string' && CONTENT_ID.test(p.contentId))) fail(i, 'contentId must be 1..512 printable ASCII characters');
     if (!(typeof p.mediaType === 'string' && MEDIA_TYPE.test(p.mediaType))) fail(i, 'bad mediaType');
+  }
+  if (action === 'play') {
     if (s.metric !== undefined && !(typeof s.metric === 'string' && START_METRIC.test(s.metric))) fail(i, 'metric must be a lowercase name that ends in _ms and does not start with bsprof_ or rrm_');
     if (s.minDurationMs !== undefined && !isMs(s.minDurationMs)) fail(i, `minDurationMs must be 0..${MAX_MS}`);
   }
@@ -231,6 +236,8 @@ async function runStep(device: Device, step: Step, clock: Clock, callMs: number,
       throw e === LATE ? new Error(`no answer from the device in ${callMs} ms`) : e;
     }
   };
+  const send = (link: DeepLink) => call(device.ecp(`input?contentId=${encodeURIComponent(link.contentId)}&mediaType=${link.mediaType}`, 'POST'));
+  if ('open' in step) return send(step.open);
   if ('launch' in step) return call(device.ecp(`launch/${step.launch}`, 'POST'));
   if ('wait' in step) return sleep(step.wait);
   if ('press' in step) {
@@ -253,7 +260,7 @@ async function runStep(device: Device, step: Step, clock: Clock, callMs: number,
       read: (xml) => ({ done: playerSettled(xml, step.minDurationMs), saw: state(xml) }),
     }, clock, signal);
     const sent = now();
-    await call(device.ecp(`input?contentId=${encodeURIComponent(step.play.contentId)}&mediaType=${step.play.mediaType}`, 'POST'));
+    await send(step.play);
     let before: number | undefined;
     await pollUntil(device, {
       what: 'content to play', path, everyMs, timeoutMs, deadline,

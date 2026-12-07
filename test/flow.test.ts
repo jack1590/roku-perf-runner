@@ -298,6 +298,17 @@ test('a poll stopped during its pause leaves no timer behind', async () => {
   assert.equal(timers(), before);
 });
 
+test('open sends a deep link to the running channel and waits for nothing', async () => {
+  const f = fake({ mediaState: () => playing(60_000) });
+  const r = await runFlow(f.device, { name: 'x', steps: [{ open: LINK }, { press: 'Down' }] }, f.opts);
+  assert.equal(r.ok, true);
+  assert.deepEqual(f.calls, ['POST input?contentId=series%3Dseries%3Aa%3A1%7Cepisode%3D3&mediaType=episode', 'key Down']);
+  assert.deepEqual(r.metrics, {});
+  for (const s of [{ open: 'x' }, { open: { contentId: 'a' } }, { open: { ...LINK, extra: 1 } }, { open: LINK, metric: 'a_ms' }, { open: LINK, timeoutMs: 5 }, { open: LINK, play: LINK }]) {
+    assert.throws(() => validateFlow({ name: 'x', steps: [s] }), { code: 'bad_flow' }, JSON.stringify(s));
+  }
+});
+
 test('validateFlow refuses bad play steps', () => {
   const bad: unknown[] = [
     { play: 'x' }, { play: {} }, { play: { contentId: 'a' } }, { play: { contentId: '', mediaType: 'movie' } },
