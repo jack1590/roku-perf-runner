@@ -7,12 +7,15 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - CLI option `--report-only metric,metric`: shows these metrics without a verdict, next to the default ones. On a Cloud Device, several Resource Monitor metrics of a large channel vary far more than 5 % between repeats of one build.
 - The `open` flow step: sends a deep link to the running channel and goes on, to open a page or to leave one that keeps playing after Back.
-- `profileSeconds: 0` (`--profile-seconds 0`) skips the profiler, for a flow it slows too much, such as starting playback on a large channel. The report then owes no profiler metrics, and `RepeatRecord.bsprofPath` is undefined.
+- `profileSeconds: 0` (`--profile-seconds 0`) skips the profiler, for a flow it slows too much, such as starting playback on a large channel. The report then owes no profiler metrics.
 
 ### Changed
+- `RepeatRecord.bsprofPath` is optional: it is undefined when the profiler is skipped. Strict TypeScript callers that pass it on must handle that.
 - The profile install collects no line data: the totals don't use it.
 
 ### Fixed
+- A channel that exits while Resource Monitor runs now throws `channel_exited`. A flow without a polling step never noticed it, and the build could pass.
+- The warm-up relaunches a channel with Instant Resume from scratch: its install leaves `sdk_instant_resume` out, so Home closes it.
 - Profiles of a channel with Instant Resume gave no metrics: Home suspended the channel, so the profile never closed. The profile install now leaves `sdk_instant_resume` out.
 - `compareBuilds` tries an install up to 4 times when the device can't be reached (502, 503, 504 or a network error), `installRetryMs` apart (default 5 s). One 503 from the installer used to end the comparison.
 
