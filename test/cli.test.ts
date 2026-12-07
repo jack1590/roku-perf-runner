@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strToU8, zipSync } from 'fflate';
 import { main, type CliDeps } from '../src/cli.js';
+import { RRM_PANEL_METRICS } from '../src/metrics.js';
 import { buildReport } from '../src/report.js';
 import { RunnerError } from '../src/errors.js';
 
@@ -214,4 +215,16 @@ test('cli: --report-only adds metrics to the defaults, and refuses a name the co
   }
   const prof = setup();
   assert.equal(await main(prof.args('--report-only', 'bsprof_calls'), prof.env, prof.deps), 0);
+});
+
+test('cli: --report-only can be repeated, and must leave something to gate', async () => {
+  const s = setup();
+  assert.equal(await main(s.args('--report-only', 'rrm_cpu_pct_peak', '--report-only', 'rrm_fps_median'), s.env, s.deps), 0);
+  assert.deepEqual(Object.keys(s.seen.compareOpts?.reportOnly as object).sort(), ['rrm_cpu_pct_peak', 'rrm_fps_median', 'rrm_texture_bytes_peak']);
+  const all = Object.values(RRM_PANEL_METRICS).flat().join(',');
+  const none = setup();
+  assert.equal(await main(none.args('--profile-seconds', '0', '--report-only', all), none.env, none.deps), 2);
+  assert.equal(none.seen.runOpts, undefined);
+  const profiled = setup();
+  assert.equal(await main(profiled.args('--report-only', all), profiled.env, profiled.deps), 0); // the profiler metrics are left
 });
