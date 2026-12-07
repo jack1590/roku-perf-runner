@@ -198,3 +198,20 @@ test('cli: --profile-seconds 0 skips the profiler and needs a shorter Run; a neg
   assert.equal(await main(bad.args('--profile-seconds=-1'), bad.env, bad.deps), 2);
   assert.equal(bad.seen.runOpts, undefined);
 });
+
+test('cli: --report-only adds metrics to the defaults, and refuses a name the comparison would not have', async () => {
+  const s = setup();
+  writeFileSync(path.join(s.dir, 'flow.json'), JSON.stringify({ name: 'vod', steps: [{ play: { contentId: 'a', mediaType: 'movie' }, metric: 'vod_start_ms' }] }));
+  assert.equal(await main(s.args('--report-only', 'rrm_cpu_pct_peak,rrm_fps_median'), s.env, s.deps), 0, s.lines.join('\n'));
+  assert.deepEqual(Object.keys(s.seen.compareOpts?.reportOnly as object).sort(), ['rrm_cpu_pct_peak', 'rrm_fps_median', 'rrm_texture_bytes_peak', 'vod_start_ms']);
+  const none = setup();
+  assert.equal(await main(none.args(), none.env, none.deps), 0);
+  assert.equal(none.seen.compareOpts?.reportOnly, undefined); // compareBuilds' own default
+  for (const extra of [['--report-only', 'rrm_cpu_peak'], ['--report-only', ''], ['--report-only', 'rrm_fps_median,'], ['--report-only', 'bsprof_calls', '--profile-seconds', '0']]) {
+    const bad = setup();
+    assert.equal(await main(bad.args(...extra), bad.env, bad.deps), 2, extra.join(' '));
+    assert.equal(bad.seen.runOpts, undefined, 'no Run for a bad option');
+  }
+  const prof = setup();
+  assert.equal(await main(prof.args('--report-only', 'bsprof_calls'), prof.env, prof.deps), 0);
+});

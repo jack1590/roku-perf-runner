@@ -7,7 +7,8 @@ The first comparisons of a real, large channel (2026-12-07) ended without a repo
 3. **No line data in profiles:** the totals don't use it, and collecting it slows the channel and grows the file.
 4. **`profileSeconds: 0` skips the profiler:** it made the channel at least 4 times slower to start playback on a Premiere, also with memory data off or a sample ratio down to 0.001. Such a flow is compared on Resource Monitor metrics and start times only, with one install per build and repeat.
 5. **`open` step:** Back does not stop a live channel shown in a guide, and a key sequence through the guide's menus failed in one loop of a live comparison with 0.3.1-rc.1. A deep link to another page stopped it in 0.4 s, 4 times of 4. `open` sends a link like `play`, with the same checks, and waits for nothing.
+6. **`--report-only`:** with 0.3.1-rc.2, all three flows gave complete reports (VOD, live, browse), but VOD and live failed on metrics that move far more than 5 % between repeats of one build: peak CPU up to 41 %, BrightScript object bytes up to 149 %, rendezvous time up to 75 %, frame rate up to 23 %. The CLI had no way to show a metric without a verdict. A name the comparison won't have is refused before the Run.
 
-Tests (no Run): retries of an install and a delete, errors that are not retried, a device that never comes back and the deadline; the manifest of both installs; a comparison without the profiler; the `open` step and bad ones.
+Tests (no Run): retries of an install and a delete, errors that are not retried, a device that never comes back and the deadline; the manifest of both installs; a comparison without the profiler; the `open` step and bad ones; `--report-only` with good and bad names.
 
-Live proof: the first consumer's comparison with a pre-release, before 0.3.1.
+Live proof: the first consumer's comparison with 0.3.1-rc.2 gave a complete report for each flow. Replaying its repeats with the noisy metrics report-only gives a pass for each, and a 10 % rise in median memory still fails.

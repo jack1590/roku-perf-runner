@@ -1,17 +1,20 @@
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { channelVariants, compareBuilds, typicalTryMs, warmUpAllowanceMs } from './compare.js';
+import { BSPROF_METRICS, channelVariants, compareBuilds, defaultReportOnly, typicalTryMs, warmUpAllowanceMs } from './compare.js';
 import { errorText } from './errors.js';
-import { validateFlow } from './flow.js';
+import { startMetrics, validateFlow, type Flow } from './flow.js';
+import { RRM_PANEL_METRICS } from './metrics.js';
 import { runOnRce } from './rce-run.js';
 import { reportMarkdown, type Report } from './report.js';
 
 export const USAGE = `Usage:
   roku-perf-runner compare --base a.zip --head b.zip --flow flow.json [--out out] [--repeats 3]
                            [--threshold 5] [--profile-seconds 30] [--max-minutes 25]
+                           [--report-only metric,metric]
 
 Compares two channel builds on one Roku Cloud Emulator Run. --profile-seconds 0 skips the profiler.
+--report-only shows these metrics without a verdict, next to the ones that never get one by default.
 Environment: RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT.
 Writes out/repeats.jsonl, out/report.json and out/report.md (and the job summary on GitHub).
 Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not compare,
@@ -57,6 +60,14 @@ const whole = (v: string | undefined, name: string, def: number, lo: number, hi:
   return n;
 };
 
+/** The default report-only metrics and the listed ones. A name this comparison won't have fails here, not after a billed Run. */
+const withReportOnly = (list: string, flow: Flow, profileSeconds: number) => {
+  const known = new Set([...Object.values(RRM_PANEL_METRICS).flat(), ...(profileSeconds > 0 ? BSPROF_METRICS : []), ...startMetrics(flow)]);
+  const names = list.split(',');
+  for (const n of names) if (!known.has(n)) throw new Error(`--report-only: this comparison has no metric ${JSON.stringify(n.slice(0, 64))}`);
+  return { ...Object.fromEntries(names.map((n) => [n, 'listed in --report-only'])), ...defaultReportOnly(flow) };
+};
+
 /**
  * Runs the CLI and returns its exit code. `env` is read for the RCE settings. The token and password
  * are removed from `env` and from `process.env` first: child processes (Resource Monitor) start with
@@ -84,6 +95,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
         threshold: { type: 'string' },
         'profile-seconds': { type: 'string' },
         'max-minutes': { type: 'string' },
+        'report-only': { type: 'string' },
         help: { type: 'boolean' },
       },
     });
@@ -107,6 +119,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // The range floor; the real minimum for the given profile is the check below (about 13 min by default).
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };
+    const reportOnly = values['report-only'] === undefined ? undefined : withReportOnly(values['report-only'], opts.flow, opts.profileSeconds);
+    opts = { ...opts, reportOnly };
     // At least one repeat of both builds must fit the Run: about 2 min to boot, the warm-up (one
     // stalled launch and a relaunch), two builds and repeats (`typicalTryMs`), and the 2 min margin.
     const needS = 120 + (warmUpAllowanceMs() + 2 * typicalTryMs(opts.profileSeconds)) / 1000 + 120;
@@ -138,6 +152,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
           repeats: opts.repeats,
           thresholdPct: opts.threshold,
           profileSeconds: opts.profileSeconds,
+          reportOnly: opts.reportOnly,
           rceStartedAtMs: startedAtMs,
           // Stop with what was measured, 2 min before the Run's cap.
           deadlineMs: startedAtMs + (opts.maxMinutes * 60 - 120) * 1000,

@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- CLI option `--report-only metric,metric`: shows these metrics without a verdict, next to the default ones. On a Cloud Device, several Resource Monitor metrics of a large channel vary far more than 5 % between repeats of one build.
 - The `open` flow step: sends a deep link to the running channel and goes on, to open a page or to leave one that keeps playing after Back.
 - `profileSeconds: 0` (`--profile-seconds 0`) skips the profiler, for a flow it slows too much, such as starting playback on a large channel. The report then owes no profiler metrics, and `RepeatRecord.bsprofPath` is undefined.
 

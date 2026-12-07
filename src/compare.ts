@@ -28,9 +28,12 @@ const unreachable = (e: unknown) => {
 };
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
-/** Why a start time gets no verdict by default. */
-const START_TIME_REASON = 'no noise band yet: polling, ads and the network move it';
-const BSPROF_METRICS = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
+/** What `compareBuilds` reports without a verdict unless told otherwise: texture on RCE, and the flow's start times. */
+export const defaultReportOnly = (flow: Flow): Record<string, string> => ({
+  ...RCE_REPORT_ONLY,
+  ...Object.fromEntries(startMetrics(flow).map((m) => [m, 'no noise band yet: polling, ads and the network move it'])),
+});
+export const BSPROF_METRICS: readonly string[] = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
 
 /**
  * A device that can also sideload, such as a roku-rce `RceInstance`. With `deleteDevChannel`, the
@@ -289,7 +292,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const flow = validateFlow(o.flow);
   // Checked before anything is installed: a bad map would otherwise fail only after the billed Run.
   const starts = startMetrics(flow);
-  const reportOnly = o.reportOnly === undefined ? { ...RCE_REPORT_ONLY, ...Object.fromEntries(starts.map((m) => [m, START_TIME_REASON])) } : o.reportOnly;
+  const reportOnly = o.reportOnly === undefined ? defaultReportOnly(flow) : o.reportOnly;
   checkReportOnly(reportOnly);
   mkdirSync(o.outDir, { recursive: true });
   const variants = { base: channelVariants(o.base), head: channelVariants(o.head) };

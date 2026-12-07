@@ -4,7 +4,7 @@ Runs scripted flows on a Roku channel, on a [Roku Cloud Emulator](https://develo
 
 > **Not affiliated with Roku.**
 
-Status: 0.3.x. Flows, metrics, the report, `compareBuilds` and the CLI work. The `play` step is new and has not run on a Cloud Device yet. M2 (first consumer) is in progress (see `docs/ROADMAP.md`).
+Status: 0.3.x. Flows, metrics, the report, `compareBuilds` and the CLI work. The first consumer's VOD, live and browse flows give complete reports on a Cloud Device. M2 (first consumer) is in progress (see `docs/ROADMAP.md`).
 
 ## Install
 
@@ -180,7 +180,7 @@ reportMarkdown(report); // **FAIL**: 1 worse, 0 missing (threshold 5 %, …), th
 
 A metric is compared only if every repeat of both builds has it. A Resource Monitor panel in play (counted, or one of its metrics given) owes all its metrics, and needs samples in the window in every repeat; a repeat with no `panelCounts`, or no count for that panel, counts 0. Anything else is `missing`, even when both builds lack it: a gate can't vouch for a build it could not measure. `ok` is false when any metric is worse or missing, or when nothing was compared. Metric names must match `[A-Za-z0-9_.-]`, up to 64 characters. `RRM_PANEL_METRICS` lists each panel's metrics; panel keys in `panelCounts` must be its keys. Frame rate counts higher as better. The Markdown lists worse rows first, then the missing metrics, the panel counts and the RCE minutes.
 
-`reportOnly` maps metrics to a one-line reason: they are shown in their own table with the change but no verdict, and never fail the report, though a missing one still does. `compareBuilds` passes `RCE_REPORT_ONLY` and the flow's start times by default. Start times have no noise band yet: polling, ads and the network move them. Your own `reportOnly` replaces both, so list a start time in it to keep it ungated. As for texture, `rrm_texture_bytes_peak` grows about 2.2 MB with every repeat on a Cloud Device, whatever the build (live A/A run 47381168013). Pass `reportOnly: {}` to gate it again, for example on a LAN Roku.
+`reportOnly` maps metrics to a one-line reason: they are shown in their own table with the change but no verdict, and never fail the report, though a missing one still does. `compareBuilds` passes `RCE_REPORT_ONLY` and the flow's start times by default. Start times have no noise band yet: polling, ads and the network move them. Your own `reportOnly` replaces both, so list a start time in it to keep it ungated. The CLI's `--report-only a,b` adds to the defaults instead. Use it for metrics that vary more than the threshold between repeats of one build (compare them in `repeats.jsonl`): in a first consumer's runs, peak CPU, frame rate, rendezvous and BrightScript object metrics did, while profiler totals, median memory and node counts stayed within it in most repeats. As for texture, `rrm_texture_bytes_peak` grows about 2.2 MB with every repeat on a Cloud Device, whatever the build (live A/A run 47381168013). Pass `reportOnly: {}` to gate it again, for example on a LAN Roku.
 
 ## Live runs
 
