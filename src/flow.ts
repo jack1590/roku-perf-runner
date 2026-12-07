@@ -250,7 +250,7 @@ async function runStep(device: Device, step: Step, clock: Clock, callMs: number,
     // Earlier content, also one that rebuffers now, would count as the new one if the channel ignored the link.
     await pollUntil(device, {
       what: 'earlier playback to stop', path, everyMs, timeoutMs: Math.min(SETTLE_MS, timeoutMs),
-      read: (xml) => ({ done: playerSettled(xml), saw: state(xml) }),
+      read: (xml) => ({ done: playerSettled(xml, step.minDurationMs), saw: state(xml) }),
     }, clock, signal);
     const sent = now();
     await call(device.ecp(`input?contentId=${encodeURIComponent(step.play.contentId)}&mediaType=${step.play.mediaType}`, 'POST'));

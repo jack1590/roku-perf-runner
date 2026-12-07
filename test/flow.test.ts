@@ -238,6 +238,15 @@ test('play: minDurationMs keeps an ad from counting', async () => {
   assert.match(r.steps[0].error ?? '', /last: play, no content/);
 });
 
+test('play: minDurationMs also decides what must stop first', async () => {
+  const steps = (minDurationMs: number) => [{ play: LINK, minDurationMs, timeoutMs: 2000 }];
+  const clip = fake({ mediaState: () => playing(1000, 5000) });
+  const r = await runFlow(clip.device, { name: 'x', steps: steps(3000) }, clip.opts);
+  assert.match(r.steps[0].error ?? '', /waiting for earlier playback to stop/);
+  const preview = fake({ mediaState: script(playing(1000, 30_000), playing(10), playing(20)) });
+  assert.equal((await runFlow(preview.device, { name: 'x', steps: steps(600_000) }, preview.opts)).ok, true);
+});
+
 test('a signal stops a step that polls, with what it last saw, and no later step runs', async () => {
   for (const step of [{ play: LINK }, { until: { mediaState: 'play' } }] as const) {
     const stop = new AbortController();

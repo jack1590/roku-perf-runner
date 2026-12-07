@@ -66,13 +66,13 @@ export function contentPosition(xml: string, minDurationMs = MIN_CONTENT_MS): nu
 
 /**
  * Whether `query/media-player` says nothing is playing or loading: an ended state, or a splash video
- * still on `play`. False for an answer it can't read.
+ * still on `play` (any video up to `minDurationMs`, as in `contentPosition`). False for an answer it can't read.
  */
-export function playerSettled(xml: string): boolean {
+export function playerSettled(xml: string, minDurationMs = MIN_CONTENT_MS): boolean {
   const state = mediaState(xml);
   if (state === undefined) return false;
   if (['close', 'stop', 'none', 'finished', 'error'].includes(state)) return true;
   if (state !== 'play' && state !== 'pause') return false;
   const s = xml.slice(0, MAX_XML);
-  return !isLive(s) && (ms(s, 'duration') ?? Infinity) <= MIN_CONTENT_MS;
+  return !isLive(s) && (ms(s, 'duration') ?? Infinity) <= minDurationMs;
 }
