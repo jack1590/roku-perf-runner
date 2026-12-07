@@ -11,7 +11,7 @@ export const USAGE = `Usage:
   roku-perf-runner compare --base a.zip --head b.zip --flow flow.json [--out out] [--repeats 3]
                            [--threshold 5] [--profile-seconds 30] [--max-minutes 25]
 
-Compares two channel builds on one Roku Cloud Emulator Run.
+Compares two channel builds on one Roku Cloud Emulator Run. --profile-seconds 0 skips the profiler.
 Environment: RCE_TOKEN, RCE_DEV_PASSWORD, RCE_DEVICE, RCE_SNAPSHOT.
 Writes out/repeats.jsonl, out/report.json and out/report.md (and the job summary on GitHub).
 Exit codes: 0 pass, 1 the report failed (a metric worse or missing), 2 could not compare,
@@ -103,7 +103,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       out: values.out as string,
       repeats: whole(values.repeats, 'repeats', 3, 1, 10),
       threshold,
-      profileSeconds: whole(values['profile-seconds'], 'profile-seconds', 30, 1, 600),
+      profileSeconds: whole(values['profile-seconds'], 'profile-seconds', 30, 0, 600),
       // The range floor; the real minimum for the given profile is the check below (about 13 min by default).
       maxMinutes: whole(values['max-minutes'], 'max-minutes', 25, 10, 120),
     };

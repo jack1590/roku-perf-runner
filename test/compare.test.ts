@@ -101,6 +101,15 @@ test('channelVariants: one manifest with the profiler keys, one with none; other
   assert.equal(strFromU8(unzipSync(new Uint8Array(v.plain))['source/main.brs']), 'sub main()\nend sub\n');
 });
 
+test('channelVariants: the profile install exits on Home (no Instant Resume) and skips line data; the plain one keeps both as they are', () => {
+  const v = channelVariants(zipOf('title=x\r\nsdk_instant_resume=1\r\n sdk_instant_resume = 1\r\n# sdk_instant_resume notes\r\n'));
+  assert.doesNotMatch(manifestOf(v.profile), /^\s*sdk_instant_resume/m);
+  assert.match(manifestOf(v.profile), /^# sdk_instant_resume notes$/m);
+  assert.match(manifestOf(v.profile), /^bsprof_enable_lines=0$/m);
+  assert.match(manifestOf(v.profile), /^bsprof_enable_mem=1$/m);
+  assert.match(manifestOf(v.plain), /^sdk_instant_resume=1$/m);
+});
+
 test('channelVariants refuses a zip without a root manifest, and garbage', () => {
   const noManifest = Buffer.from(zipSync({ 'source/main.brs': strToU8('x') }));
   for (const z of [noManifest, Buffer.from('not a zip')]) {
@@ -174,7 +183,7 @@ test('compareBuilds: a failing flow throws flow_failed', async () => {
 test('compareBuilds refuses bad options before touching the device', async () => {
   for (const over of [
     { repeats: 0 }, { repeats: 11 }, { repeats: 1.5 }, { flow: { name: '', steps: [] } }, { thresholdPct: -1 }, { channelId: 'bad id' },
-    { profileSeconds: 0 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
+    { profileSeconds: -1 }, { profileSeconds: 601 }, { rrmSeconds: 1.5 }, { sceneTimeoutMs: 0 }, { deadlineMs: Number.NaN },
     { reportOnly: { m: 'a | b' } }, { reportOnly: null }, { warmUpMs: -1 }, { warmUpMs: 600_001 },
   ]) {
     const { opts, calls } = options(over as never);
@@ -947,4 +956,14 @@ test('compareBuilds does not retry an install past the deadline', async () => {
   opts.device.install = async () => { n++; throw gone(); };
   await assert.rejects(compareBuilds(opts), /503/);
   assert.equal(n, 1);
+});
+
+test('compareBuilds with profileSeconds 0 never profiles: one plain install per build, no profiler metrics owed', async () => {
+  const { opts, calls } = playerOptions({ profileSeconds: 0 });
+  opts.capture!.bsprof = async () => { throw new Error('must not profile'); };
+  const { report, repeats } = await compareBuilds(opts);
+  assert.deepEqual(calls.filter((c) => c.startsWith('install')), ['install plain', 'install plain']);
+  assert.deepEqual(report.missing, []);
+  assert.ok(repeats.every((r) => r.bsprofPath === undefined && r.metrics.vod_start_ms > 0 && !Object.keys(r.metrics).some((m) => m.startsWith('bsprof_'))));
+  assert.ok(typicalTryMs(0) < typicalTryMs(1) - 30_000); // no second install either
 });

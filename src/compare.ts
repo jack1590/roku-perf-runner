@@ -61,7 +61,8 @@ export interface CompareBuildsOptions {
   /** Default `dev`. */
   channelId?: string;
   /**
-   * Profile length. Default 30. A flow that alone takes longer throws `bad_input`; a scene too late for
+   * Profile length. Default 30. 0 skips the profiler: no profiler metrics, and only the plain install.
+   * Use it for a flow the profiler slows too much, such as starting playback on a big channel. A flow that alone takes longer throws `bad_input`; a scene too late for
    * the flow to end inside the profile throws `profile_too_short` (after one more try).
    */
   profileSeconds?: number;
@@ -98,7 +99,8 @@ export interface CompareBuildsOptions {
 export interface RepeatRecord {
   build: 'base' | 'head';
   repeat: number;
-  bsprofPath: string;
+  /** Undefined when `profileSeconds` is 0. */
+  bsprofPath?: string;
   rrmPath: string;
   rrmFlushed: boolean;
   window: SampleWindow;
@@ -186,7 +188,8 @@ export function warmUpAllowanceMs(sceneTimeoutMs = DEFAULT_SCENE_MS): number {
  * repeat of both builds) when it warms up.
  */
 export function typicalTryMs(profileSeconds = DEFAULT_PROFILE_S, rrmSeconds = DEFAULT_RRM_S): number {
-  return (profileSeconds + rrmSeconds + 60 + 60) * 1000;
+  // Without a profile there is one install and launch less.
+  return (profileSeconds + rrmSeconds + 60 + (profileSeconds > 0 ? 60 : 25)) * 1000;
 }
 
 /**
@@ -239,7 +242,10 @@ export function channelVariants(zip: Buffer, limits: ZipLimits = {}): { profile:
   const manifest = text.slice(bom.length);
   const plain = manifest.split(/\r?\n/).filter((l) => !/^\s*bsprof_/.test(l)).join('\n');
   const rezip = (m: string) => Buffer.from(zipSync({ ...files, manifest: new Uint8Array(Buffer.from(bom + m, 'latin1')) }));
-  return { profile: rezip(withBsprof(manifest)), plain: rezip(plain) };
+  // A profile is complete only once the channel exits, and Home ends it: with Instant Resume, Home only
+  // suspends the channel. Line data is not in the totals, and collecting it slows a big channel down.
+  const exits = manifest.split(/\r?\n/).filter((l) => !/^\s*sdk_instant_resume\s*=/.test(l)).join('\n');
+  return { profile: rezip(withBsprof(exits, { lines: false })), plain: rezip(plain) };
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -274,7 +280,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const installRetryMs = o.installRetryMs ?? 5_000;
   if (!intIn(repeats, 1, 10)) throw new RunnerError('bad_input', 'repeats must be a whole number 1..10');
   if (!APP_ID.test(channelId)) throw new RunnerError('bad_input', 'channelId must be an app id such as dev');
-  if (!intIn(profileSeconds, 1, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds and rrmSeconds must be whole seconds 1..600');
+  if (!intIn(profileSeconds, 0, 600) || !intIn(rrmSeconds, 1, 600)) throw new RunnerError('bad_input', 'profileSeconds must be whole seconds 0..600, and rrmSeconds 1..600');
   if (!intIn(sceneTimeoutMs, 1, 600_000)) throw new RunnerError('bad_input', 'sceneTimeoutMs must be 1..600000');
   if (!intIn(warmUpMs, 0, 600_000)) throw new RunnerError('bad_input', 'warmUpMs must be 0..600000');
   if (!intIn(installRetryMs, 0, 60_000)) throw new RunnerError('bad_input', 'installRetryMs must be 0..60000');
@@ -364,8 +370,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     }
   };
 
-  /** One build and repeat: the profile, then the Resource Monitor session. */
-  const measure = async (build: 'base' | 'head', name: string) => {
+  /** Profiles one run of the flow on the profiler install and gives the file's path. */
+  const profileFlow = async (build: 'base' | 'head', name: string): Promise<string> => {
     // Profile: the capture connects at once (a profiler build waits for it), then the flow runs once.
     await install(variants[build].profile, `${name}-profile.zip`);
     await run(launch);
@@ -414,6 +420,12 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
       }
       throw new RunnerError('profile_too_short', `the scene came up too late for the ${profileSeconds} s profile to cover the flow`);
     }
+    return bsprofPath;
+  };
+
+  /** One build and repeat: the profile, then the Resource Monitor session. */
+  const measure = async (build: 'base' | 'head', name: string) => {
+    const bsprofPath = profileSeconds > 0 ? await profileFlow(build, name) : undefined;
 
     // Resource Monitor: the plain install, with the flow looping until the session is saved.
     await install(variants[build].plain, `${name}-plain.zip`);
@@ -448,7 +460,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const window = { fromMs, toMs: endedAt ?? now() };
     const file = readOrEmpty(s.path);
     // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
-    const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}), ...Object.fromEntries(starts.map((m) => [m, median(loops.map((l) => l[m]))])) };
+    const metrics = { ...(bsprofPath === undefined ? {} : bsprofMetrics(readOrEmpty(bsprofPath))), ...(s.flushed ? rrmMetrics(file, window) : {}), ...Object.fromEntries(starts.map((m) => [m, median(loops.map((l) => l[m]))])) };
     const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
     return { bsprofPath, s, window, metrics, panelCounts };
   };
@@ -548,7 +560,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     base: side('base'),
     head: side('head'),
     thresholdPct,
-    expected: [...BSPROF_METRICS, ...starts],
+    expected: [...(profileSeconds > 0 ? BSPROF_METRICS : []), ...starts],
     reportOnly,
     ...(o.rceStartedAtMs === undefined ? {} : { rceMinutes: Math.round((now() - o.rceStartedAtMs) / 600) / 100 }),
   });
