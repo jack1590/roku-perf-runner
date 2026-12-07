@@ -276,6 +276,19 @@ test('a stopped poll that never answers leaves no timer behind', async () => {
   assert.equal(timers(), before);
 });
 
+test('a poll stopped during its pause leaves no timer behind', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+  const stop = new AbortController();
+  const f = fake();
+  const before = timers();
+  const run = runFlow(f.device, { name: 'x', steps: [{ until: { mediaState: 'play' }, timeoutMs: 60_000, everyMs: 60_000 }] }, { signal: stop.signal });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers(), before + 1);
+  stop.abort();
+  assert.match((await run).steps[0].error ?? '', /^stopped while waiting for mediaState play \(last: close\)/);
+  assert.equal(timers(), before);
+});
+
 test('validateFlow refuses bad play steps', () => {
   const bad: unknown[] = [
     { play: 'x' }, { play: {} }, { play: { contentId: 'a' } }, { play: { contentId: '', mediaType: 'movie' } },

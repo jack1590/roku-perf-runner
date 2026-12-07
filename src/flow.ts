@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { activeAppId, contentPosition, mediaState, playerSettled } from './ecp.js';
 import { RunnerError } from './errors.js';
 import type { Metrics } from './metrics.js';
@@ -49,7 +50,8 @@ export interface FlowResult {
 
 export interface FlowOptions {
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
+  /** The signal is there so a stopped pause can clear its timer. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
    * Longest wait for one key press, launch or deep link to answer. Default 30000. A call that times out is not
    * cancelled (`Device` has no way to), so it may still reach the device; the flow stops at that step.
@@ -171,7 +173,7 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T> {
 
 interface Clock {
   now: () => number;
-  sleep: (ms: number) => Promise<void>;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 interface Poll {
@@ -209,7 +211,7 @@ async function pollUntil(device: Device, p: Poll, { now, sleep }: Clock, signal?
       }
       const left = deadline - now();
       if (left <= 0) throw LATE;
-      await Promise.race([sleep(Math.min(p.everyMs, left)), stop]);
+      await Promise.race([stop, sleep(Math.min(p.everyMs, left), signal)]);
     }
   } catch (e) {
     throw e === LATE ? ended(`timeout after ${p.timeoutMs} ms`) : e === STOPPED ? ended('stopped while') : e;
@@ -281,7 +283,7 @@ export async function runFlow(device: Device, flow: Flow, opts: FlowOptions = {}
   const callMs = opts.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
   if (!isMs(callMs, 1)) throw new RunnerError('bad_input', `callTimeoutMs must be 1..${MAX_MS}`);
   const now = opts.now ?? Date.now;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = opts.sleep ?? ((ms: number, signal?: AbortSignal) => delay(ms, undefined, { signal }));
   const started = now();
   const steps: StepResult[] = [];
   const metrics: Metrics = {};
