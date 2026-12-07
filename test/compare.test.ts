@@ -967,3 +967,12 @@ test('compareBuilds with profileSeconds 0 never profiles: one plain install per 
   assert.ok(repeats.every((r) => r.bsprofPath === undefined && r.metrics.vod_start_ms > 0 && !Object.keys(r.metrics).some((m) => m.startsWith('bsprof_'))));
   assert.ok(typicalTryMs(0) < typicalTryMs(1) - 30_000); // no second install either
 });
+
+test('compareBuilds without a profile: a stalled try is repeated if one install and one scene wait still fit', async () => {
+  const { opts, calls } = options({ repeats: 1, now: Date.now, sceneTimeoutMs: 200, profileSeconds: 0, rrmSeconds: 20 });
+  opts.device = { ...fakeDevice(1_000_000).device, install: async () => void calls.push('install') };
+  // Room for the 155 s of one try without a profile, not for the 215 s that two installs would take.
+  opts.deadlineMs = Date.now() + 185_000;
+  await assert.rejects(compareBuilds(opts), { code: 'scene_timeout' });
+  assert.equal(calls.filter((c) => c === 'install').length, 2);
+});

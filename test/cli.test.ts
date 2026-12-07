@@ -189,3 +189,12 @@ test('cli: the smallest Run it accepts with the defaults is 13 min', async () =>
   assert.equal(await main(s.args('--max-minutes', '13'), s.env, s.deps), 0);
   assert.equal((s.seen.runOpts as { maxRuntimeS: number }).maxRuntimeS, 13 * 60);
 });
+
+test('cli: --profile-seconds 0 skips the profiler and needs a shorter Run; a negative one is refused', async () => {
+  const s = setup();
+  assert.equal(await main(s.args('--profile-seconds', '0', '--max-minutes', '12'), s.env, s.deps), 0, s.lines.join('\n')); // 12 is too short with a profile
+  assert.equal(s.seen.compareOpts?.profileSeconds, 0);
+  const bad = setup();
+  assert.equal(await main(bad.args('--profile-seconds=-1'), bad.env, bad.deps), 2);
+  assert.equal(bad.seen.runOpts, undefined);
+});
