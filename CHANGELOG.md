@@ -4,7 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `profileSeconds: 0` (`--profile-seconds 0`) skips the profiler, for a flow it slows too much, such as starting playback on a large channel. The report then owes no profiler metrics, and `RepeatRecord.bsprofPath` is undefined.
+
+### Changed
+- The profile install collects no line data: the totals don't use it.
+
 ### Fixed
+- Profiles of a channel with Instant Resume gave no metrics: Home suspended the channel, so the profile never closed. The profile install now leaves `sdk_instant_resume` out.
 - `compareBuilds` tries an install up to 4 times when the device can't be reached (502, 503, 504 or a network error), `installRetryMs` apart (default 5 s). One 503 from the installer used to end the comparison.
 
 ## [0.3.0] - 2026-12-07
