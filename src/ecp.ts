@@ -42,8 +42,9 @@ export function sceneRootCount(xml: string): number | undefined {
   return v === undefined ? undefined : Number(v);
 }
 
-// ponytail: any video longer than this counts as content, so a long ad or an autoplay preview does too;
-// a flow raises it with `minDurationMs`. Nothing in ECP ties a stream to the link that asked for it.
+// ponytail: any video longer than this counts as content, so a long ad or an autoplay preview does too
+// (a flow can raise it with `minDurationMs`). ECP can't tie a stream to its link; to be sure, also read a
+// marker the channel prints on the debug console (port 8085) when the linked title starts.
 const MIN_CONTENT_MS = 10_000;
 
 const ms = (s: string, tag: 'position' | 'duration') => {
