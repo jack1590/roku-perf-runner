@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeAppId, mediaState, sceneRootCount } from '../src/ecp.js';
+import { activeAppId, contentPosition, mediaState, playerSettled, sceneRootCount } from '../src/ecp.js';
 
 test('activeAppId reads the app id, and nothing on the Home screen', () => {
   const dev = '<?xml version="1.0" encoding="UTF-8" ?>\n<active-app>\n\t<app id="dev" type="appl" version="4.55.0">App</app>\n</active-app>\n';
@@ -69,4 +69,48 @@ test('sceneRootCount: garbage, truncated, huge and non-string input give undefin
   const started = Date.now();
   assert.equal(sceneRootCount('<Root_Nodes a="b">'.repeat(200_000)), undefined);
   assert.ok(Date.now() - started < 1_000, 'Root_Nodes reader took too long');
+});
+
+const player = (state: string, position: number, duration: number, live = false) =>
+  `<?xml version="1.0" encoding="UTF-8" ?>\n<player state="${state}" error="false">\n\t<plugin id="dev" name="App" />\n\t<position>${position} ms</position>\n\t<duration>${duration} ms</duration>\n\t<is_live blocked="false">${live}</is_live>\n</player>`;
+
+test('contentPosition reads the position of playing content, not of a splash video', () => {
+  assert.equal(contentPosition(player('play', 1055, 3_450_299)), 1055);
+  assert.equal(contentPosition(player('play', 7173, 9_000, true)), 7173); // live with a short window
+  assert.equal(contentPosition(player('play', 2986, 3029)), undefined); // a 3 s splash
+  for (const state of ['buffer', 'startup', 'pause', 'close']) assert.equal(contentPosition(player(state, 1055, 3_450_299)), undefined);
+  assert.equal(contentPosition('<player state="close" error="false"><plugin id="native-ui"/></player>'), undefined);
+});
+
+test('contentPosition returns undefined for garbage, truncated, inflated and huge input', () => {
+  const ok = player('play', 1055, 3_450_299);
+  for (const x of ['', '<player state="play">', ok.slice(0, ok.indexOf('</position>')), ok.replace('1055', '9'.repeat(40)), ok.replace('1055', '-5'), undefined, null, 5, {}]) {
+    assert.equal(contentPosition(x as string), undefined);
+  }
+  const started = Date.now();
+  assert.equal(contentPosition('<player state="play"><position>'.repeat(100_000)), undefined);
+  assert.ok(Date.now() - started < 1_000);
+});
+
+test('contentPosition takes a minimum length, which live ignores', () => {
+  assert.equal(contentPosition(player('play', 1055, 30_000), 600_000), undefined); // a 30 s ad
+  assert.equal(contentPosition(player('play', 1055, 3_450_299), 600_000), 1055);
+  assert.equal(contentPosition(player('play', 1055, 108_000, true), 600_000), 1055);
+});
+
+test('playerSettled: closed, stopped or a finished splash; never loading, content or an unreadable answer', () => {
+  for (const x of ['<player state="close" error="false"/>', '<player state="stop"/>', player('play', 2986, 3029), player('close', 5, 3_450_299)]) assert.equal(playerSettled(x), true, x);
+  for (const x of ['', '<html>502</html>', '<player state="buffer"/>', '<player state="startup"/>', '<player state="open"/>', player('play', 5, 3_450_299), player('pause', 5, 3_450_299), player('pause', 5, 9_000, true)]) {
+    assert.equal(playerSettled(x), false, x);
+  }
+});
+
+test('playerSettled is false for garbage, truncated, inflated and huge input', () => {
+  const splash = player('play', 2986, 3029);
+  for (const x of [splash.slice(0, splash.indexOf('</duration>')), splash.replace('3029', '9'.repeat(40)), splash.replace('3029', '-5'), '<player state="cl', undefined, null, 5, {}]) {
+    assert.equal(playerSettled(x as string), false);
+  }
+  const started = Date.now();
+  assert.equal(playerSettled('<player state="play"><duration>'.repeat(100_000)), false);
+  assert.ok(Date.now() - started < 1_000);
 });

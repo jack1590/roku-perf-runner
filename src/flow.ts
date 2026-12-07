@@ -1,5 +1,7 @@
-import { activeAppId, mediaState } from './ecp.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { activeAppId, contentPosition, mediaState, playerSettled } from './ecp.js';
 import { RunnerError } from './errors.js';
+import type { Metrics } from './metrics.js';
 
 /** What a flow needs from a device. `RceInstance` from roku-rce fits as it is. */
 export interface Device {
@@ -9,11 +11,22 @@ export interface Device {
 
 export type Probe = { activeApp: string } | { mediaState: string };
 
+/** A deep link, as the channel takes it. */
+export interface DeepLink {
+  contentId: string;
+  mediaType: string;
+}
+
 export type Step =
   | { launch: string }
   | { press: string; times?: number; gapMs?: number }
   | { wait: number }
-  | { until: Probe; timeoutMs?: number; everyMs?: number };
+  | { until: Probe; timeoutMs?: number; everyMs?: number }
+  /**
+   * Waits for earlier playback to stop, sends the link to the running channel, and waits until content
+   * plays: live, or longer than `minDurationMs`. `metric` names its start time.
+   */
+  | { play: DeepLink; metric?: string; minDurationMs?: number; timeoutMs?: number; everyMs?: number };
 
 export interface Flow {
   name: string;
@@ -31,21 +44,30 @@ export interface FlowResult {
   ok: boolean;
   ms: number;
   steps: StepResult[];
+  /** Start times of the `play` steps that name a `metric`, in ms. */
+  metrics: Metrics;
 }
 
 export interface FlowOptions {
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
+  /** The signal is there so a stopped pause can clear its timer. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
-   * Longest wait for one key press or launch to answer. Default 30000. A call that times out is not
+   * Longest wait for one key press, launch or deep link to answer. Default 30000. A call that times out is not
    * cancelled (`Device` has no way to), so it may still reach the device; the flow stops at that step.
    */
   callTimeoutMs?: number;
+  /** Stops a step that polls (`until`, `play`): it fails with `stopped while waiting for …`. Other steps finish. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_GAP_MS = 250;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_EVERY_MS = 500;
+const DEFAULT_PLAY_TIMEOUT_MS = 60_000;
+const DEFAULT_PLAY_EVERY_MS = 250;
+// Earlier playback gets this long to stop before a `play` step sends its link.
+const SETTLE_MS = 10_000;
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 // A probe started just before the deadline still gets this long to answer, so `until` may overrun by up to 1 s.
 const MIN_PROBE_MS = 1_000;
@@ -60,12 +82,18 @@ const MIN_EVERY_MS = 100;
 const KEY = /^(?:Lit_[A-Za-z0-9]|[A-Za-z][A-Za-z0-9]{0,31})$/;
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
 const STATE = /^[a-z]{1,16}$/;
+// Link values are percent-encoded into a query string: printable ASCII is enough.
+const CONTENT_ID = /^[\x20-\x7e]{1,512}$/;
+const MEDIA_TYPE = /^[A-Za-z]{1,32}$/;
+// Never the name of a captured metric.
+const START_METRIC = /^(?!bsprof_|rrm_)[a-z][a-z0-9_]{0,55}_ms$/;
 
 const ALLOWED: Record<string, string[]> = {
   launch: ['launch'],
   press: ['press', 'times', 'gapMs'],
   wait: ['wait'],
   until: ['until', 'timeoutMs', 'everyMs'],
+  play: ['play', 'metric', 'minDurationMs', 'timeoutMs', 'everyMs'],
 };
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -101,10 +129,23 @@ function checkStep(s: unknown, i: number): void {
     } else if (own(p, 'mediaState')) {
       if (!(typeof p.mediaState === 'string' && STATE.test(p.mediaState))) fail(i, 'bad mediaState');
     } else fail(i, 'unknown probe');
+  }
+  if (action === 'play') {
+    const p = s.play;
+    if (!isObject(p) || Object.keys(p).some((k) => k !== 'contentId' && k !== 'mediaType')) fail(i, 'play needs contentId and mediaType only');
+    if (!(typeof p.contentId === 'string' && CONTENT_ID.test(p.contentId))) fail(i, 'contentId must be 1..512 printable ASCII characters');
+    if (!(typeof p.mediaType === 'string' && MEDIA_TYPE.test(p.mediaType))) fail(i, 'bad mediaType');
+    if (s.metric !== undefined && !(typeof s.metric === 'string' && START_METRIC.test(s.metric))) fail(i, 'metric must be a lowercase name that ends in _ms and does not start with bsprof_ or rrm_');
+    if (s.minDurationMs !== undefined && !isMs(s.minDurationMs)) fail(i, `minDurationMs must be 0..${MAX_MS}`);
+  }
+  if (action === 'until' || action === 'play') {
     if (s.timeoutMs !== undefined && !isMs(s.timeoutMs, 1)) fail(i, `timeoutMs must be 1..${MAX_MS}`);
     if (s.everyMs !== undefined && !isMs(s.everyMs, MIN_EVERY_MS)) fail(i, `everyMs must be ${MIN_EVERY_MS}..${MAX_MS}`);
   }
 }
+
+/** The start-time metrics a flow gives. */
+export const startMetrics = (flow: Flow): string[] => flow.steps.flatMap((s) => ('play' in s && s.metric !== undefined ? [s.metric] : []));
 
 /** Checks a flow read from JSON. Throws `bad_flow` on the first problem; nothing is sent to a device. */
 export function validateFlow(x: unknown): Flow {
@@ -112,12 +153,9 @@ export function validateFlow(x: unknown): Flow {
   if (!(typeof x.name === 'string' && x.name.length > 0 && x.name.length <= 64)) throw new RunnerError('bad_flow', 'flow needs a name');
   if (!Array.isArray(x.steps) || x.steps.length === 0 || x.steps.length > MAX_STEPS) throw new RunnerError('bad_flow', `steps must be an array of 1..${MAX_STEPS} steps`);
   x.steps.forEach(checkStep);
+  const metrics = startMetrics(x as unknown as Flow);
+  if (new Set(metrics).size !== metrics.length) throw new RunnerError('bad_flow', 'two play steps have the same metric');
   return x as unknown as Flow;
-}
-
-async function probe(device: Device, p: Probe): Promise<string | undefined> {
-  if ('activeApp' in p) return activeAppId(await device.ecp('query/active-app'));
-  return mediaState(await device.ecp('query/media-player'));
 }
 
 const LATE = new Error('late');
@@ -133,7 +171,58 @@ async function within<T>(p: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-async function runStep(device: Device, step: Step, now: () => number, sleep: (ms: number) => Promise<void>, callMs: number): Promise<void> {
+interface Clock {
+  now: () => number;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+interface Poll {
+  /** For the error: what it waits for. */
+  what: string;
+  path: string;
+  /** Reads an answer: whether the wait is over, and what it saw. */
+  read: (xml: string) => { done: boolean; saw: string };
+  timeoutMs: number;
+  /** On the flow's clock. Default: `timeoutMs` from now. */
+  deadline?: number;
+  everyMs: number;
+}
+
+/** Polls one ECP query until `read` is done. A failed query is retried: the device may still be starting. */
+async function pollUntil(device: Device, p: Poll, { now, sleep }: Clock, signal?: AbortSignal): Promise<void> {
+  const deadline = p.deadline ?? now() + p.timeoutMs;
+  let last = 'none';
+  const ended = (why: string) => new Error(`${why} waiting for ${p.what} (last: ${last})`);
+  const STOPPED = new Error('stopped');
+  let onAbort = () => {};
+  const stop = new Promise<never>((_, reject) => { onAbort = () => reject(STOPPED); });
+  stop.catch(() => {});
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    for (;;) {
+      if (signal?.aborted) throw STOPPED;
+      try {
+        const { done, saw } = p.read(await within(Promise.race([device.ecp(p.path), stop]), Math.max(deadline - now(), MIN_PROBE_MS)));
+        last = saw;
+        if (done) return;
+      } catch (e) {
+        if (e === LATE || e === STOPPED) throw e;
+        last = `error ${(e as Error).message}`;
+      }
+      const left = deadline - now();
+      if (left <= 0) throw LATE;
+      await Promise.race([stop, sleep(Math.min(p.everyMs, left), signal)]);
+    }
+  } catch (e) {
+    throw e === LATE ? ended(`timeout after ${p.timeoutMs} ms`) : e === STOPPED ? ended('stopped while') : e;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** Runs one step. A `play` step gives its start time. */
+async function runStep(device: Device, step: Step, clock: Clock, callMs: number, signal?: AbortSignal): Promise<number | void> {
+  const { now, sleep } = clock;
   // A device call that never answers would stall the flow while the Run keeps billing.
   const call = async (p: Promise<unknown>) => {
     try {
@@ -152,25 +241,40 @@ async function runStep(device: Device, step: Step, now: () => number, sleep: (ms
     }
     return;
   }
-  const [kind, want] = Object.entries(step.until)[0] as [string, string];
-  const timeout = step.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = now() + timeout;
-  let last = 'none';
-  const timedOut = () => new Error(`timeout after ${timeout} ms waiting for ${kind} ${want} (last: ${last})`);
-  for (;;) {
-    try {
-      const got = await within(probe(device, step.until), Math.max(deadline - now(), MIN_PROBE_MS));
-      if (got === want) return;
-      last = got ?? 'none';
-    } catch (e) {
-      if (e === LATE) throw timedOut();
-      // The device may still be starting: a failed probe is retried like a wrong answer.
-      last = `error ${(e as Error).message}`;
-    }
-    const left = deadline - now();
-    if (left <= 0) throw timedOut();
-    await sleep(Math.min(step.everyMs ?? DEFAULT_EVERY_MS, left));
+  if ('play' in step) {
+    const timeoutMs = step.timeoutMs ?? DEFAULT_PLAY_TIMEOUT_MS;
+    const everyMs = step.everyMs ?? DEFAULT_PLAY_EVERY_MS;
+    const deadline = now() + timeoutMs;
+    const path = 'query/media-player';
+    const state = (xml: string) => mediaState(xml) ?? 'none';
+    // Earlier content, also one that rebuffers now, would count as the new one if the channel ignored the link.
+    await pollUntil(device, {
+      what: 'earlier playback to stop', path, everyMs, timeoutMs: Math.min(SETTLE_MS, timeoutMs),
+      read: (xml) => ({ done: playerSettled(xml, step.minDurationMs), saw: state(xml) }),
+    }, clock, signal);
+    const sent = now();
+    await call(device.ecp(`input?contentId=${encodeURIComponent(step.play.contentId)}&mediaType=${step.play.mediaType}`, 'POST'));
+    let before: number | undefined;
+    await pollUntil(device, {
+      what: 'content to play', path, everyMs, timeoutMs, deadline,
+      read: (xml) => {
+        const position = contentPosition(xml, step.minDurationMs);
+        const done = position !== undefined && before !== undefined && position > before;
+        before = position;
+        return { done, saw: `${state(xml)}${position === undefined ? ', no content' : ` at ${position} ms`}` };
+      },
+    }, clock, signal);
+    return now() - sent;
   }
+  const [kind, want] = Object.entries(step.until)[0] as [string, string];
+  const [path, read] = kind === 'activeApp' ? ['query/active-app', activeAppId] as const : ['query/media-player', mediaState] as const;
+  await pollUntil(device, {
+    what: `${kind} ${want}`, path, everyMs: step.everyMs ?? DEFAULT_EVERY_MS, timeoutMs: step.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    read: (xml) => {
+      const got = read(xml);
+      return { done: got === want, saw: got ?? 'none' };
+    },
+  }, clock, signal);
 }
 
 /** Runs the steps in order and stops at the first failing one. Device errors become the step's `error`. */
@@ -179,18 +283,20 @@ export async function runFlow(device: Device, flow: Flow, opts: FlowOptions = {}
   const callMs = opts.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
   if (!isMs(callMs, 1)) throw new RunnerError('bad_input', `callTimeoutMs must be 1..${MAX_MS}`);
   const now = opts.now ?? Date.now;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = opts.sleep ?? ((ms: number, signal?: AbortSignal) => delay(ms, undefined, { signal }));
   const started = now();
   const steps: StepResult[] = [];
+  const metrics: Metrics = {};
   for (const step of flow.steps) {
     const t = now();
     try {
-      await runStep(device, step, now, sleep, callMs);
+      const startMs = await runStep(device, step, { now, sleep }, callMs, opts.signal);
+      if ('play' in step && step.metric !== undefined && startMs !== undefined) metrics[step.metric] = startMs;
       steps.push({ step, ms: now() - t });
     } catch (e) {
       steps.push({ step, ms: now() - t, error: (e as Error).message });
-      return { name: flow.name, ok: false, ms: now() - started, steps };
+      return { name: flow.name, ok: false, ms: now() - started, steps, metrics };
     }
   }
-  return { name: flow.name, ok: true, ms: now() - started, steps };
+  return { name: flow.name, ok: true, ms: now() - started, steps, metrics };
 }

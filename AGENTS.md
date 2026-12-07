@@ -14,8 +14,8 @@ roku-perf-runner is a TypeScript library that runs scripted flows on a Roku app 
 ```
 src/
   index.ts        public exports
-  flow.ts         Flow and Step types, runFlow() over a Device (keys, waits, ECP probes)
-  ecp.ts          tiny readers for ECP XML answers (active app, media player state, scene root count)
+  flow.ts         Flow and Step types, runFlow() over a Device (keys, waits, ECP probes, deep links that play)
+  ecp.ts          tiny readers for ECP XML answers (active app, media player state, content position, scene root count)
   stats.ts        median() and compare(): per-metric verdicts
   errors.ts       RunnerError (bad_flow, bad_input, flow_failed, scene_timeout, profile_too_short, out_of_time, channel_exited, ecp_forbidden); errorText/escapeText for log-safe text
   metrics.ts      bsprofMetrics(), rrmMetrics(), rrmPanelCounts(): compare() samples from a .bsprof or an RRM session

@@ -808,3 +808,107 @@ test('compareBuilds: a scene_timeout leaves out an ECP error that later answers 
   } };
   await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'scene_timeout' && !/last error/.test(e.message) && /last: 0 root nodes/.test(e.message));
 });
+
+/**
+ * The fake device with a player. Content starts `delays[n]` polls after the n-th deep link on the plain
+ * install (the last one repeats) and `profileDelay` polls after one on the profiler install; Back stops it.
+ */
+function playerOptions(over: Partial<CompareBuildsOptions> = {}, delays = [0], profileDelay = 0) {
+  const { opts, calls } = options({
+    repeats: 1,
+    flow: { name: 'vod', steps: [{ play: { contentId: 'movie=1', mediaType: 'movie' }, metric: 'vod_start_ms', everyMs: 100 }, { press: 'Back' }] },
+    ...over,
+  });
+  const inner = opts.device;
+  let pos: number | undefined;
+  let links = 0;
+  opts.device = {
+    ...inner,
+    install: async (z, n) => { links = 0; pos = undefined; return inner.install(z, n); },
+    keypress: async (k) => { if (k === 'Back') pos = undefined; return inner.keypress(k); },
+    ecp: async (p, m) => {
+      if (p.startsWith('input?')) {
+        const profiling = calls.filter((c) => c.startsWith('install')).at(-1) === 'install profile';
+        pos = -100 * (profiling ? profileDelay : delays[Math.min(links++, delays.length - 1)]);
+      }
+      if (p !== 'query/media-player') return inner.ecp(p, m);
+      if (pos === undefined || (pos += 100) <= 0) return '<player state="close"/>';
+      return `<player state="play"><position>${pos} ms</position><duration>90000 ms</duration></player>`;
+    },
+  };
+  const bsprof = opts.capture!.bsprof!;
+  opts.capture!.bsprof = async (o) => { await new Promise((r) => setTimeout(r, 1_500)); return bsprof(o); };
+  return { opts, calls };
+}
+/** A Resource Monitor session that ends once the flow has looped `n` times. */
+const untilLoops = (opts: CompareBuildsOptions, calls: string[], n: number) => {
+  const rrm = opts.capture!.rrm!;
+  opts.capture!.rrm = async (o) => {
+    const from = calls.length;
+    const session = rrm(o); // first: it sets the fake clock back
+    while (calls.slice(from).filter((c) => c === 'key Back').length < n) await new Promise((r) => setTimeout(r, 5));
+    return session;
+  };
+};
+
+test('compareBuilds: a start time is the median of the loops on the plain install, without a verdict by default', async () => {
+  // Loops of about 100, 900 and 300 ms; on the profiler install, about 700 ms.
+  const { opts, calls } = playerOptions({}, [0, 8, 2], 6);
+  untilLoops(opts, calls, 3);
+  const { report, repeats } = await compareBuilds(opts);
+  for (const r of repeats) assert.ok(r.metrics.vod_start_ms >= 290 && r.metrics.vod_start_ms < 600, String(r.metrics.vod_start_ms));
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.reportOnly.map((r) => r.metric).sort(), ['rrm_texture_bytes_peak', 'vod_start_ms']);
+  assert.ok(!report.rows.some((r) => r.metric === 'vod_start_ms'));
+});
+
+test('compareBuilds gates a start time when the caller passes its own reportOnly', async () => {
+  const { opts } = playerOptions({ reportOnly: {} });
+  const { report } = await compareBuilds(opts);
+  assert.ok(report.rows.some((r) => r.metric === 'vod_start_ms'));
+});
+
+/** A player that never plays, and a profile that ends after `ms`. */
+function neverPlays(ms: number, over: Partial<CompareBuildsOptions> = {}) {
+  const { opts, calls } = options({ repeats: 1, flow: { name: 'vod', steps: [{ play: { contentId: 'movie=1', mediaType: 'movie' }, timeoutMs: 20_000, everyMs: 100 }] }, ...over });
+  const { ecp } = opts.device;
+  opts.device.ecp = async (p, m) => (p === 'query/media-player' ? '<player state="close"/>' : ecp(p, m));
+  const bsprof = opts.capture!.bsprof!;
+  opts.capture!.bsprof = async (o) => { await new Promise((r) => setTimeout(r, ms)); return bsprof(o); };
+  return { opts, calls };
+}
+
+test('compareBuilds: content that never plays fails the flow when the profile ends, with no retry', async () => {
+  const { opts, calls } = neverPlays(1_000, { profileSeconds: 1 });
+  const started = Date.now();
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'flow_failed' && /the 1 s profile ended first.*content to play \(last: close/.test(e.message));
+  assert.ok(Date.now() - started < 10_000); // not the step's 20 s
+  assert.equal(calls.filter((c) => c === 'install profile').length, 1);
+});
+
+test('compareBuilds: a channel that exits during a play step throws channel_exited at once', async () => {
+  const { opts, calls } = neverPlays(300, { profileSeconds: 30 });
+  const started = Date.now();
+  await assert.rejects(compareBuilds(opts), { code: 'channel_exited' });
+  assert.ok(Date.now() - started < 10_000);
+  assert.equal(calls.filter((c) => c === 'install profile').length, 1);
+});
+
+test('compareBuilds: a scene so late that the profile ends during a play step is tried once more', async () => {
+  const { opts, calls } = neverPlays(1_000, { profileSeconds: 1 });
+  const { ecp } = opts.device;
+  let launched = 0;
+  opts.device.ecp = async (p, m) => {
+    if (p === 'launch/dev') launched = Date.now();
+    if (p === 'query/sgnodes/roots' && Date.now() - launched < 500) return '<sgnodes><Root_Nodes node-count="0"></Root_Nodes></sgnodes>';
+    return ecp(p, m);
+  };
+  await assert.rejects(compareBuilds(opts), (e) => e instanceof RunnerError && e.code === 'profile_too_short' && /last: close/.test(e.message));
+  assert.equal(calls.filter((c) => c === 'install profile').length, 2);
+});
+
+test('compareBuilds: a profile capture that fails during a play step passes its own error on', async () => {
+  const { opts } = neverPlays(0);
+  opts.capture!.bsprof = async () => { await new Promise((r) => setTimeout(r, 200)); throw new Error('profiler stream broke'); };
+  await assert.rejects(compareBuilds(opts), /profiler stream broke/);
+});
