@@ -138,6 +138,8 @@ function checkStep(s: unknown, i: number): void {
     if (!isObject(p) || Object.keys(p).some((k) => k !== 'contentId' && k !== 'mediaType')) fail(i, `${action} needs contentId and mediaType only`);
     if (!(typeof p.contentId === 'string' && CONTENT_ID.test(p.contentId))) fail(i, 'contentId must be 1..512 printable ASCII characters');
     if (!(typeof p.mediaType === 'string' && MEDIA_TYPE.test(p.mediaType))) fail(i, 'bad mediaType');
+  }
+  if (action === 'play') {
     if (s.metric !== undefined && !(typeof s.metric === 'string' && START_METRIC.test(s.metric))) fail(i, 'metric must be a lowercase name that ends in _ms and does not start with bsprof_ or rrm_');
     if (s.minDurationMs !== undefined && !isMs(s.minDurationMs)) fail(i, `minDurationMs must be 0..${MAX_MS}`);
   }
