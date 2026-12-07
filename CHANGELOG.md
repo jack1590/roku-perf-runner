@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- The `play` flow step: sends a deep link to the running channel and waits until its content plays (not a splash video or an error screen). With `metric`, `runFlow` returns its start time in `FlowResult.metrics`, and `compareBuilds` compares it (the median of the loops on the install without the profiler), report-only by default. Also `contentPosition`.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

@@ -4,9 +4,10 @@ import { unzipSync, zipSync } from 'fflate';
 import { captureBsprof, captureResourceMonitor, RRM_PANELS, withBsprof, type RokuTarget } from 'roku-perf';
 import { activeAppId, sceneRootCount } from './ecp.js';
 import { errorText, escapeText, RunnerError } from './errors.js';
-import { runFlow, validateFlow, type Device, type Flow } from './flow.js';
+import { runFlow, startMetrics, validateFlow, type Device, type Flow } from './flow.js';
 import { bsprofMetrics, RCE_REPORT_ONLY, rrmMetrics, rrmPanelCounts, type Metrics, type SampleWindow } from './metrics.js';
 import { buildReport, checkReportOnly, type Report } from './report.js';
+import { median } from './stats.js';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 
 const APP_ID = /^[A-Za-z0-9_]{1,32}$/;
@@ -21,6 +22,8 @@ const FFLATE_UTF8 = new TextDecoder();
 const SCENE_POLL_MS = 5_000;
 // A one-hour Resource Monitor session is about 3 MB; a profile of a busy minute, a few MB.
 const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
+/** Why a start time gets no verdict by default. */
+const START_TIME_REASON = 'no noise band yet: polling, ads and the network move it';
 const BSPROF_METRICS = ['bsprof_cpu_us', 'bsprof_calls', 'bsprof_alloc_bytes', 'bsprof_alloc_count', 'bsprof_retained_bytes'];
 
 /**
@@ -44,7 +47,10 @@ export interface CompareBuildsOptions {
   repeats?: number;
   /** Default 5. */
   thresholdPct?: number;
-  /** Metrics shown without a verdict, with the reason. Default `RCE_REPORT_ONLY`; `{}` gates every metric. */
+  /**
+   * Metrics shown without a verdict, with the reason. Default `RCE_REPORT_ONLY` and the flow's start
+   * times; `{}` gates every metric.
+   */
   reportOnly?: Readonly<Record<string, string>>;
   /** Default `dev`. */
   channelId?: string;
@@ -266,7 +272,8 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   if (!(Number.isFinite(thresholdPct) && thresholdPct >= 0)) throw new RunnerError('bad_input', 'thresholdPct must be a finite number >= 0');
   const flow = validateFlow(o.flow);
   // Checked before anything is installed: a bad map would otherwise fail only after the billed Run.
-  const reportOnly = o.reportOnly === undefined ? RCE_REPORT_ONLY : o.reportOnly;
+  const starts = startMetrics(flow);
+  const reportOnly = o.reportOnly === undefined ? { ...RCE_REPORT_ONLY, ...Object.fromEntries(starts.map((m) => [m, START_TIME_REASON])) } : o.reportOnly;
   checkReportOnly(reportOnly);
   mkdirSync(o.outDir, { recursive: true });
   const variants = { base: channelVariants(o.base), head: channelVariants(o.head) };
@@ -283,6 +290,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
   const run = async (f: Flow) => {
     const r = await runFlow(o.device, f);
     if (!r.ok) throw new RunnerError('flow_failed', `flow ${f.name} failed: ${r.steps.find((s) => s.error)?.error ?? 'unknown'}`);
+    return r;
   };
   // One ECP query that answers '' after SCENE_POLL_MS: a hung call must not stall anything. It gives
   // back its own error, if it had one, so a timeout can say why and a refusal can stop at once.
@@ -388,10 +396,12 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     });
     session.catch(() => {});
     const fromMs = now();
+    // Start times come from here, never from the profiler install, which runs slower.
+    const loops: Metrics[] = [];
     try {
       // The pause lets timers run between loops, so a flow that never waits can't starve the capture.
       do {
-        await run(flow);
+        loops.push((await run(flow)).metrics);
         await sleep(100);
       } while (endedAt === undefined);
     } catch (e) {
@@ -404,7 +414,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     const window = { fromMs, toMs: endedAt ?? now() };
     const file = readOrEmpty(s.path);
     // An unflushed file ends at an earlier save while the window runs on: count no panel, so the report fails.
-    const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}) };
+    const metrics = { ...bsprofMetrics(readOrEmpty(bsprofPath)), ...(s.flushed ? rrmMetrics(file, window) : {}), ...Object.fromEntries(starts.map((m) => [m, median(loops.map((l) => l[m]))])) };
     const panelCounts = s.flushed ? rrmPanelCounts(file, window) : Object.fromEntries(RRM_PANELS.map((p) => [p, 0]));
     return { bsprofPath, s, window, metrics, panelCounts };
   };
@@ -504,7 +514,7 @@ export async function compareBuilds(o: CompareBuildsOptions): Promise<{ report: 
     base: side('base'),
     head: side('head'),
     thresholdPct,
-    expected: BSPROF_METRICS,
+    expected: [...BSPROF_METRICS, ...starts],
     reportOnly,
     ...(o.rceStartedAtMs === undefined ? {} : { rceMinutes: Math.round((now() - o.rceStartedAtMs) / 600) / 100 }),
   });

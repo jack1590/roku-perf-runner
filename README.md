@@ -32,6 +32,7 @@ A flow is a name and a list of 1 to 200 steps. Each step has exactly one action.
 | `{ press: 'Down', times?: 3, gapMs?: 250 }` | Presses a remote key `times` times (1 to 50), `gapMs` apart. `Lit_a` types one character. |
 | `{ wait: 1000 }` | Waits a fixed time in ms. |
 | `{ until: { activeApp: 'dev' }, timeoutMs?: 10000, everyMs?: 500 }` | Polls ECP until the active app (or `{ mediaState: 'play' }`) matches. The step fails (its `error` starts with `timeout after`) after `timeoutMs` (up to 1 s later, so a slow last probe can still answer). |
+| `{ play: { contentId: 'movie=1', mediaType: 'movie' }, metric?: 'vod_start_ms', timeoutMs?: 60000, everyMs?: 250 }` | Sends the deep link to the running channel (ECP `input`) and waits until its content plays: live or longer than 10 s, with a position that moves. A splash video or an error screen does not count. Fails if content already plays: press Back, then `{ until: { mediaState: 'close' } }`. `metric` names the start time, from the link to the poll that saw the position move. |
 
 ```js
 import { RceClient } from 'roku-rce';

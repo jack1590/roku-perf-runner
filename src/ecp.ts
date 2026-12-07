@@ -41,3 +41,19 @@ export function sceneRootCount(xml: string): number | undefined {
   const v = attr(xml, 'Root_Nodes', 'node-count', COUNT);
   return v === undefined ? undefined : Number(v);
 }
+
+// A splash or a bumper is shorter than this; content, ads included, is longer.
+const MIN_CONTENT_MS = 10_000;
+
+/**
+ * The position in ms from `query/media-player` while content plays: state `play`, and live or longer
+ * than 10 s. Undefined otherwise: a channel can report `play` for its splash video long after it ended.
+ */
+export function contentPosition(xml: string): number | undefined {
+  if (mediaState(xml) !== 'play') return undefined;
+  const s = xml.slice(0, MAX_XML);
+  const position = /<position>(\d{1,12}) ms<\/position>/.exec(s)?.[1];
+  const duration = /<duration>(\d{1,12}) ms<\/duration>/.exec(s)?.[1];
+  const live = /<is_live(?: blocked="[a-z]{1,8}")?>true<\/is_live>/.test(s);
+  return position !== undefined && (live || Number(duration ?? 0) > MIN_CONTENT_MS) ? Number(position) : undefined;
+}
