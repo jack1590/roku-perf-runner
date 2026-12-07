@@ -104,3 +104,13 @@ test('playerSettled: closed, stopped or a finished splash; never loading, conten
     assert.equal(playerSettled(x), false, x);
   }
 });
+
+test('playerSettled is false for garbage, truncated, inflated and huge input', () => {
+  const splash = player('play', 2986, 3029);
+  for (const x of [splash.slice(0, splash.indexOf('</duration>')), splash.replace('3029', '9'.repeat(40)), splash.replace('3029', '-5'), '<player state="cl', undefined, null, 5, {}]) {
+    assert.equal(playerSettled(x as string), false);
+  }
+  const started = Date.now();
+  assert.equal(playerSettled('<player state="play"><duration>'.repeat(100_000)), false);
+  assert.ok(Date.now() - started < 1_000);
+});
