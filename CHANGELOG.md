@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+The first consumer's VOD, live and browse flows gave complete reports on a Cloud Device with a pre-release of this version. Added after that run, with unit tests only: `--report-only`, the check that the channel is still in front after each loop, the room an install retry needs before the deadline, and the warm-up install without Instant Resume. Treat playback verdicts as advisory until an A/A of your flow gives `same` for every gated metric.
+
 ### Added
 - CLI option `--report-only metric,metric`: shows these metrics without a verdict, next to the default ones. On a Cloud Device, several Resource Monitor metrics of a large channel vary far more than 5 % between repeats of one build.
 - The `open` flow step: sends a deep link to the running channel and goes on, to open a page or to leave one that keeps playing after Back.
@@ -11,7 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 - `RepeatRecord.bsprofPath` is optional: it is undefined when the profiler is skipped. Strict TypeScript callers that pass it on must handle that.
-- The profile install collects no line data: the totals don't use it.
+- The profile install collects no line data: the totals don't use it. Don't compare profiler totals with ones from 0.3.0: without line data, the channel runs faster.
+- A flow that ends outside the channel, such as one that presses Home or exits it, now throws `channel_exited`.
 
 ### Fixed
 - A channel that exits while Resource Monitor runs now throws `channel_exited`. A flow without a polling step never noticed it, and the build could pass.
